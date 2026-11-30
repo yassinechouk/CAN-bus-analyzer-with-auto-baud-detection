@@ -22,6 +22,8 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "app.h"
+#include "host_link.h"
+
 
 
 /* USER CODE END Includes */
@@ -233,6 +235,13 @@ static void MX_USART2_UART_Init(void)
     Error_Handler();
   }
   /* USER CODE BEGIN USART2_Init 2 */
+  /* Raise the link speed from CubeMX's 115200 to HOST_LINK_BAUD (measured, see host_link.h).
+   * Done here so a CubeMX regeneration cannot undo it. */
+  huart2.Init.BaudRate = HOST_LINK_BAUD;
+  if (HAL_UART_Init(&huart2) != HAL_OK)
+  {
+    Error_Handler();
+  }
 
   /* USER CODE END USART2_Init 2 */
 

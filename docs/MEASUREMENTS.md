@@ -187,6 +187,36 @@ F 6785931 1A0 8 8207856E72E8945A   cangen, timestamps in microseconds
 - The extended frame appears 36 times, 182 us apart: after 4 s without traffic the analyzer had reported `U silence 0` and returned to silent scanning, so nobody acknowledged and the Pi retransmitted it until the new lock. Each retransmission is a real frame and is reported.
 - 861 frames of the 1A0 burst were printed, out of about 3000 sent: the 115200-baud blocking UART cannot keep up; the frames that did not fit are counted as ring-buffer drops (reported by the `H` line, plan Task 8). Plan Task 7 raises the link speed.
 
+## C7: host link speed and non-blocking output (2026-11-30) - pass
+
+### Speed of the ST-LINK virtual COM port
+
+Temporary firmware sending numbered lines `T <n>` as fast as possible; `tools/serial_rate_check.ps1` counts lines, gaps and throughput over 8 s.
+
+| Baud | Throughput | Lost (PC reader every 50 ms) | Lost (reader every 10 ms, 2 runs) |
+|---|---|---|---|
+| 921 600 | 75 kB/s | 1.7 % | - |
+| 1 000 000 | 81 kB/s | 1.8 % | 3.9 %, 2.0 % |
+| 2 000 000 | 137-141 kB/s | 13 % | 2.7 %, 2.6 % |
+| 4 000 000 | nothing received (not supported by the ST-LINK) | - | - |
+
+- Losses come in one or two bursts per run, about the same size at 1 and 2 Mbaud, and polling the port 5 times faster cut the 2 Mbaud loss from 13 % to 2.7 %: the remaining bursts point to pauses of the PC reader (PowerShell), not to the link. Evidence, not proof. The dashboard must read the port in a dedicated thread.
+- Chosen: **2 Mbaud** (exact divisor of 80 MHz), about 138 kB/s, i.e. about 3800 frame lines/s. A fully loaded 500 kbit/s bus (about 4500 frames/s) does not fit; the excess is counted as `link_drop`. USB CDC is the planned fix.
+
+### Non-blocking output
+
+`host_link`: 4 KB TX ring buffer sent by interrupt (`HAL_UART_Transmit_IT` on contiguous chunks, chained in the TX-complete callback); a line that does not fit is dropped whole and counted. The speed is set in `main.c` USER CODE `USART2_Init 2`, over CubeMX's 115200.
+
+Bench (bench ACK build, Pi at 500 kbit/s, `cangen can0 -g 1 -I 1A0 -L 8` for 10 s):
+
+```
+Pi frames sent during the burst:      9444
+well-formed F lines received for 1A0: 9444
+malformed lines from the new firmware: 0
+```
+
+No frame lost at about 950 frames/s (the blocking 115200-baud output of C6 lost about 70 % of a similar burst).
+
 ## Pending
 
 - Auto-baud: bit_timing table, state machine (tested on the PC first), then on the bench at each candidate rate.

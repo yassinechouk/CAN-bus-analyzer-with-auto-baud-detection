@@ -5,19 +5,15 @@
 #include "app.h"
 #include "autobaud.h"
 #include "can_hw.h"
+#include "host_link.h"
 #include "host_link_format.h"
 #include "ringbuf.h"
 #include "timebase.h"
 
-extern UART_HandleTypeDef huart2;
-
-/* Blocking output at 115200 baud for now; replaced by a non-blocking link in plan Task 7. */
+/* Queue a line for the PC; never waits for the UART (host_link sends it by interrupt). */
 static void send(const char *line, size_t len)
 {
-  if (len > 0U)
-  {
-    HAL_UART_Transmit(&huart2, (const uint8_t *)line, (uint16_t)len, HAL_MAX_DELAY);
-  }
+  host_link_write(line, len);
 }
 
 /* Microseconds since boot, from the 80 MHz cycle counter. */
@@ -48,6 +44,7 @@ void app_init(void)
 
   timebase_init();
   ringbuf_reset();
+  host_link_init();
   send(line, hl_format_boot(line, sizeof(line), APP_VERSION, APP_BENCH_ACK));
   autobaud_init(APP_BENCH_ACK ? AB_BENCH_ACK : AB_REAL_BUS, on_event, now_us());
 }
@@ -66,4 +63,5 @@ void app_loop(void)
     send(line, hl_format_frame(line, sizeof(line), t, &it.f));
   }
   autobaud_poll(now_us());
+  host_link_pump();
 }
