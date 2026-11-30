@@ -1,5 +1,6 @@
 /**
- * app: analyzer main loop. Reads frames, feeds autobaud, prints the host link lines.
+ * app: analyzer main loop. Takes frames from the ring buffer, feeds autobaud, queues the host
+ * link lines (events, frames, and one health line per second).
  */
 #include "main.h"
 #include "app.h"
@@ -10,10 +11,32 @@
 #include "ringbuf.h"
 #include "timebase.h"
 
+#define HEALTH_PERIOD_US 1000000U  /* one H line per second */
+
+static uint32_t rx_total;         /* frames taken from the ring buffer since boot */
+static uint64_t next_health_us;
+
 /* Queue a line for the PC; never waits for the UART (host_link sends it by interrupt). */
 static void send(const char *line, size_t len)
 {
   host_link_write(line, len);
+}
+
+/* Every loss counter in one line, so a loss is always visible (design goal 3). */
+static void send_health(void)
+{
+  can_hw_status_t st;
+  hl_health_t h;
+  char line[64];
+
+  can_hw_status(&st);
+  h.rx_total  = rx_total;
+  h.fifo_ovr  = can_hw_fifo_overruns();
+  h.ring_drop = ringbuf_drops();
+  h.link_drop = host_link_drops();
+  h.rec       = st.rec;
+  h.tec       = st.tec;
+  send(line, hl_format_health(line, sizeof(line), &h));
 }
 
 /* Microseconds since boot, from the 80 MHz cycle counter. */
@@ -47,6 +70,7 @@ void app_init(void)
   host_link_init();
   send(line, hl_format_boot(line, sizeof(line), APP_VERSION, APP_BENCH_ACK));
   autobaud_init(APP_BENCH_ACK ? AB_BENCH_ACK : AB_REAL_BUS, on_event, now_us());
+  next_health_us = now_us() + HEALTH_PERIOD_US;
 }
 
 void app_loop(void)
@@ -58,10 +82,17 @@ void app_loop(void)
   while (ringbuf_pop(&it))
   {
     uint64_t t = timebase_extend_us(it.cycles);
+    rx_total++;
     autobaud_on_frame(&it.f, t);
     /* Every valid frame is reported, also during the scan (design section 9). */
     send(line, hl_format_frame(line, sizeof(line), t, &it.f));
   }
-  autobaud_poll(now_us());
+  uint64_t t_now = now_us();
+  autobaud_poll(t_now);
+  if (t_now >= next_health_us)
+  {
+    next_health_us += HEALTH_PERIOD_US;
+    send_health();
+  }
   host_link_pump();
 }

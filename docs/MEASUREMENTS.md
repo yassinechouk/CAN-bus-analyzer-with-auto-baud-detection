@@ -217,6 +217,14 @@ malformed lines from the new firmware: 0
 
 No frame lost at about 950 frames/s (the blocking 115200-baud output of C6 lost about 70 % of a similar burst).
 
+## C8: health line and validation run A, real-bus mode (2026-11-30) - pass
+
+`H <rx_total> <fifo_ovr> <ring_drop> <link_drop> <rec> <tec>` once per second. Firmware exactly as committed (`APP_BENCH_ACK 0`, 2 Mbaud). Pi: one held frame per rate at 125k, 250k, 500k, 1M (8 s each), bus off 10 s, 83.333k 10 s.
+
+- Locks: `L 125000 859`, `L 250000 1502`, `L 500000 2501`, `L 1000000 3001`; `U errors 0` at each rate change (silent, no error frame sent); `U silence 0` then `N` with the bus off; `X` at every cycle at 83.3k; no false lock.
+- 28157 `F` lines, 54 `H` lines, 0 malformed lines.
+- Losses visible: at 1 Mbit/s the unacknowledged Pi repeats its frame about 7000 times per second, more than the 2 Mbaud link carries (about 3800 lines/s). Last health line: `H 60155 0 15815 32008 0 0`: 60155 frames captured, **0 FIFO overruns** (the RX interrupt keeps up at 1 Mbit/s), 15815 frames dropped in the ring buffer and 32008 lines dropped by the link, all counted.
+
 ## Pending
 
 - Auto-baud: bit_timing table, state machine (tested on the PC first), then on the bench at each candidate rate.
