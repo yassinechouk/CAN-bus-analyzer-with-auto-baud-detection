@@ -18,34 +18,36 @@ Out of scope for the first version: transmitting frames, CAN-FD (planned as an e
 | Role | Board | CAN transceiver |
 |---|---|---|
 | Analyzer (device under development) | NUCLEO-L476RG (bxCAN, classic CAN) | SN65HVD230 module A |
-| Traffic generator (second node, also provides the ACK) | Elyssa (ESP32-S3, TWAI controller) | SN65HVD230 module B |
+| Traffic generator and reference (second node, also provides the ACK) | Raspberry Pi + CAN HAT (MCP2515, SocketCAN `can0`; exact HAT model to be fixed) | transceiver on the HAT |
 
 The two nodes are required: a lone transmitter gets no ACK and retransmits forever, and the analyzer itself never acknowledges (silent mode).
 
 ### Wiring
 
-| Signal | Nucleo-L476RG | Elyssa (header J12) |
+| Signal | Nucleo-L476RG | Raspberry Pi + CAN HAT |
 |---|---|---|
-| CAN TX to transceiver CTX | PB9 (D14), CAN1_TX | IO0 = GPIO1 |
-| CAN RX from transceiver CRX | PB8 (D15), CAN1_RX | IO1 = GPIO2 |
-| Supply | 3V3 | +3.3 |
-| Ground | GND | Gnd (GNDs of both boards also tied together) |
+| CAN TX to transceiver CTX | PB9 (D14), CAN1_TX | on the HAT (SPI to the MCP2515) |
+| CAN RX from transceiver CRX | PB8 (D15), CAN1_RX | on the HAT |
+| Supply | 3V3 | from the Pi |
+| Ground | GND | GND (grounds of both boards tied together) |
 
-Bus: CANH to CANH, CANL to CANL, one 120 Ω resistor between CANH and CANL at each module (about 60 Ω measured across the bus when both are fitted).
+Bus: CANH to CANH, CANL to CANL, one 120 Ω resistor between CANH and CANL at each end (the module on the Nucleo side, the HAT's termination on the Pi side; about 60 Ω measured across the bus when both are fitted).
+
+Pi side: the HAT is enabled with a `dtoverlay=mcp2515-can0,...` line (oscillator value from the HAT manual) and driven with SocketCAN, for example `sudo ip link set can0 up type can bitrate 500000`, `cansend`, `cangen`, `candump` (can-utils).
 
 PA11/PA12 are intentionally left free for native USB later.
 
 ## 3. System overview
 
 ```
- Elyssa (ESP32-S3)                           NUCLEO-L476RG (analyzer)
+ Raspberry Pi + CAN HAT                      NUCLEO-L476RG (analyzer)
  +----------------+                          +--------------------------------------+
- | traffic        |                          | bxCAN (silent mode)                  |
- | generator      |                          |   -> RX FIFO / IRQ                   |
- | (TWAI)         |                          |   -> capture task + timestamp        |
+ | cangen/        |                          | bxCAN (silent mode)                  |
+ | candump        |                          |   -> RX FIFO / IRQ                   |
+ | (SocketCAN)    |                          |   -> capture task + timestamp        |
  +-------+--------+                          |   -> ring buffer                     |
          |                                    |   -> host link (UART now, USB later) |
-   [SN65HVD230 B]                             +------------------+-------------------+
+   [HAT transceiver]                          +------------------+-------------------+
          |                                                       |
          +================== CAN bus (CANH/CANL) ===========[SN65HVD230 A]
                                                                  |
@@ -114,16 +116,16 @@ Optional refinement (**planned**): measure the shortest dominant pulse with a ti
 
 | Check | Method |
 |---|---|
-| Bit timing correct | Compute on paper, then measure bit width with a logic analyzer (PulseView) on the TX/RX pins |
-| Auto-baud works | Traffic generator at each candidate rate; record detection result and detection time |
+| Bit timing correct | Compute on paper, then check that the Pi (`candump`) decodes the analyzer's frames at the same rate with no error frames; bit width on the TX/RX pins with a logic analyzer (PulseView) or a timer input capture when available |
+| Auto-baud works | Traffic generator (`cangen` on the Pi) at each candidate rate; record detection result and detection time |
 | Bad cases | Empty bus, corrupted frames, non-standard rate, a single transmitter |
 | No frame loss | Saturated bus, compare received count against transmitted count, report the drop counter |
-| Reference comparison | Same traffic seen by a commercial USB-CAN adapter, if available |
+| Reference comparison | Same traffic seen by `candump` on the Pi (the MCP2515 may drop frames near full load at 1 Mbit/s, so the analyzer's own counters are the reference for loss tests) |
 
 ## 8. Roadmap
 
 1. CAN fundamentals (done)
-2. Bench wiring and bus check (wiring done, resistance check pending)
+2. Bench wiring and bus check (second node changed to Raspberry Pi + CAN HAT)
 3. Receive at a known bit rate (loopback first, then bus, then silent mode)
 4. Bit-timing calculation and verification
 5. Auto-baud
@@ -135,8 +137,8 @@ Optional refinement (**planned**): measure the shortest dominant pulse with a ti
 
 ```
 docs/            this document, measurements, wiring notes
-firmware/stm32/  STM32CubeIDE project (analyzer)
-firmware/esp32/  traffic generator
+(repo root)       STM32CubeIDE project (analyzer): Core/, Drivers/, can-analyzer.ioc
+tools/pi/        traffic generator scripts (SocketCAN)
 tools/           host-side scripts
 ```
 
