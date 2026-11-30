@@ -4,6 +4,26 @@ A passive CAN analyzer on an STM32L476RG (NUCLEO-L476RG) that finds the bus bit 
 
 **Status:** firmware complete and measured on the bench (project A). An ECU network simulation on the Raspberry Pi (project B) and a live dashboard that checks the analyzer against the bus truth (project C) are working: see [docs/DASHBOARD.md](docs/DASHBOARD.md).
 
+## Live bench dashboard
+
+The Raspberry Pi simulates a small car network (engine, brakes, gearbox, body, cluster); the dashboard changes the bus bit rate and shows the analyzer finding it again, and checks every frame the analyzer reports against what really went on the bus ([docs/DASHBOARD.md](docs/DASHBOARD.md)).
+
+**The bit rate was just changed to 1 Mbit/s:** the analyzer tests the rates slowest first (QUIET = nothing heard at that rate)...
+
+![Auto-baud scan in progress](docs/img/scan.png)
+
+**...and locks:** 500k and 800k were rejected at the first bus error, 1M locked after 3 clean frames, 3.0 s in total.
+
+![Auto-baud scan locked at 1 Mbit/s](docs/img/scan-locked.png)
+
+**Analyzer against the bus truth:** every frame the Pi transmitted was reported by the analyzer (100 %), no drop in the analyzer, decoded side by side.
+
+![Dashboard overview](docs/img/dashboard.png)
+
+**Fault injection:** the brakes ECU is killed; the gearbox, with no more speed, goes to limp mode (gear 3) and the cluster lights the ABS lamp.
+
+![Brakes ECU killed](docs/img/faults.png)
+
 ## What it does
 
 - **Auto-baud:** scans 9 rates (10k, 20k, 50k, 100k, 125k, 250k, 500k, 800k, 1M), slowest first. A rate is rejected at the first bus error and locked after 3 clean frames. The analyzer re-scans by itself when the rate changes or the bus goes quiet for 2 s.

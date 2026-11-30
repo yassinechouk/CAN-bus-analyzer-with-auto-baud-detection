@@ -7,6 +7,8 @@ The Raspberry Pi simulates a small car network; the STM32 analyzer finds its bit
  can0 (MCP2515)                         COM10 2 Mbaud <-- STM32 analyzer
 ```
 
+![Dashboard overview](img/dashboard.png)
+
 ## Setup (once)
 
 1. Flash the analyzer with the **bench ACK build**: set `APP_BENCH_ACK` to 1 in `Core/Inc/app.h`, build, flash. On this bench the Pi is the only other node; without the analyzer's acknowledgement no frame would ever complete.
@@ -38,6 +40,8 @@ It copies `tools/pi` to the Pi, asks for the Pi sudo password (needed to change 
 | Frame lists | Last frames on the bus (Pi) and seen by the analyzer, decoded. |
 
 **How the comparison works.** The Pi reports a frame only when its controller confirms the transmission (the SocketCAN echo), so the "on the bus" list is exactly what went on the wire. Each frame carries an alive counter, so a frame is matched with the analyzer's copy by identifier and data. A frame on the bus that the analyzer did not report within 1.5 s is *missed* (counted separately while scanning and while locked); a frame from the analyzer that never was on the bus is *unexpected*; the analyzer reporting the same frame again is a *repeat* (the retransmission of a frame nobody acknowledged yet, seen during the scan).
+
+![Auto-baud scan locked at 1 Mbit/s](img/scan-locked.png)
 
 ## What to try
 

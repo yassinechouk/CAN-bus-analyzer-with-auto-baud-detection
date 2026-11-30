@@ -69,6 +69,7 @@ class Hub:
         self.serial_ok = False
         self.pi_ok = False
         self.bad_lines = 0
+        self.synced = False
         self.recent_seen = collections.deque(maxlen=25)
         self.recent_truth = collections.deque(maxlen=25)
         self.seen_rate, self.truth_rate = Rate(), Rate()
@@ -80,8 +81,10 @@ class Hub:
         trace("STM", line)
         with self.lock:
             if ev is None:
-                self.bad_lines += 1
+                if self.synced:  # before the first valid line, a cut line is only a late start
+                    self.bad_lines += 1
                 return
+            self.synced = True
             self.analyzer.apply(ev, time.time())
             if ev["k"] == "F" and not ev["rtr"]:
                 self.comp.seen(ev["id"], ev["data"], now)
@@ -113,6 +116,8 @@ class Hub:
             stats = self.comp.stats()
             ids = []
             for can_id, row in sorted(stats["ids"].items()):
+                if not (row["truth"] or row["seen"] or row["pending"]):
+                    continue  # nothing since the last reset: an ID no longer on the bus
                 name, _ = describe(can_id, row["last_truth"] or row["last_seen"] or "")
                 ids.append(dict(row, id=f"{can_id:03X}", name=name))
             frames = lambda q: [  # noqa: E731
@@ -142,6 +147,7 @@ def serial_thread(hub, port, baud):
             with serial.Serial(port, baud, timeout=0.5) as s:
                 s.reset_input_buffer()
                 s.readline()  # the first line may be cut
+                hub.synced = False
                 hub.serial_ok = True
                 while True:
                     raw = s.readline()
