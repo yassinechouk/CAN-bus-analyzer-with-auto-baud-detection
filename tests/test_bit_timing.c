@@ -3,28 +3,11 @@
  * bit_timing has no HAL dependency, so the same source file is tested here.
  *
  * Build and run from the repo root:
- *   gcc -std=c11 -Wall -Wextra -ICore/Inc tests/test_bit_timing.c Core/Src/bit_timing.c -o test_bit_timing
+ *   gcc -std=c11 -Wall -Wextra -Werror -ICore/Inc -Itests tests/test_bit_timing.c Core/Src/bit_timing.c -o test_bit_timing
  *   ./test_bit_timing
  */
-#include <stdio.h>
 #include "bit_timing.h"
-
-static int checks;
-static int failures;
-
-/* Minimal test macro: count every check, print file:line and a message for each failure. */
-#define CHECK(cond, ...)                                    \
-  do                                                        \
-  {                                                         \
-    checks++;                                               \
-    if (!(cond))                                            \
-    {                                                       \
-      failures++;                                           \
-      printf("FAIL %s:%d: ", __FILE__, __LINE__);           \
-      printf(__VA_ARGS__);                                  \
-      printf("\n");                                         \
-    }                                                       \
-  } while (0)
+#include "check.h"
 
 /* 1. Every entry produces exactly its nominal rate: catches a prescaler or segment typo. */
 static void test_exact_bitrate(void)
@@ -129,6 +112,5 @@ int main(void)
   test_lookup();
   test_known_values();
 
-  printf("%d checks, %d failures\n", checks, failures);
-  return (failures == 0) ? 0 : 1;
+  return check_report();
 }
