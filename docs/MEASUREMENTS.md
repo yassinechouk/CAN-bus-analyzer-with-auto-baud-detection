@@ -89,6 +89,25 @@ Meaning:
 - The few receive errors expected during the Pi's first, error-active attempts are not visible: REC decreases by 1 for each valid frame and was back to 0 within the first second.
 - No FIFO overrun with polling at 3700 frames/s (full load at 500 kbit/s is about 4500 frames/s).
 
+## B3b: silent mode at the wrong bit rate (2026-11-30) - pass
+
+Nucleo silent at 250 kbit/s (`CAN_TEST_PRESCALER 20`), Pi at 500 kbit/s, same Pi script as B3 (one unacknowledged frame retransmitted for 3 s).
+
+```
+CAN silent-mode listen test, 250 kbit/s
+rx=0 frames/s  fifo_overruns=0
+  TEC=0 REC=0 LEC=none                   (Pi quiet)
+rx=0 frames/s  fifo_overruns=0
+  TEC=0 REC=255 LEC=form error-passive   (during the flood and after it)
+```
+Pi: `ERROR-PASSIVE` from the missing ACK only, bus-errors 0, RX errors 0.
+
+Meaning:
+- At a wrong rate no frame is accepted and the receive errors rise immediately (form errors: a bit that must be recessive is read as dominant).
+- The Pi does not notice the Nucleo at all: in silent mode a wrong guess sends no error flag and is harmless.
+- Compared with B3 at the right rate (about 3700 frames/s, REC 0) this is the auto-baud decision signal.
+- REC stays at 255 after the traffic stops, because it only decreases on valid frames. Auto-baud must re-initialize the controller before judging each candidate rate.
+
 ## Pending
 
-- Wrong bit rate in silent mode (Nucleo at 250 kbit/s, Pi at 500 kbit/s): expected no frames and receive errors on the Nucleo, nothing noticed by the Pi. This is the signal auto-baud uses.
+- Auto-baud: bit_timing table, state machine (tested on the PC first), then on the bench at each candidate rate.

@@ -103,6 +103,7 @@ Decision rules to be fixed during implementation and documented with measurement
 - the listen timeout per rate (at least a few frame times at the slowest candidate),
 - re-validation while locked: if errors reappear, return to scanning,
 - an explicit `NO_TRAFFIC` state, because detection needs at least one good frame on the bus.
+- re-initialize the controller before trying each candidate rate: the receive error counter only decreases on valid frames, so at a wrong rate it stays high (measured: REC = 255 at 250 kbit/s on a 500 kbit/s bus) and would count against the next candidate.
 
 Optional refinement (**planned**): measure the shortest dominant pulse with a timer input capture to narrow the candidate list before scanning.
 

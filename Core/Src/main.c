@@ -39,6 +39,9 @@
  * or CAN_MODE_SILENT (B3, listen only, never drives the bus).
  * Chosen here, not in the .ioc, so CubeMX regeneration cannot change it. */
 #define CAN_TEST_MODE CAN_MODE_SILENT
+/* Bit rate = 80 MHz / (prescaler * 16 TQ): 5 = 1 Mbit/s, 10 = 500k, 20 = 250k, 40 = 125k.
+ * Only the prescaler changes between rates, as in the auto-baud table of ARCHITECTURE.md. */
+#define CAN_TEST_PRESCALER 10U
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -111,27 +114,26 @@ int main(void)
   /* USER CODE BEGIN 2 */
   /* The generated init uses Loopback. Re-init with the mode chosen in CAN_TEST_MODE;
    * DeInit/Init is the supported way to change the mode of an initialized bxCAN. */
-  if (hcan1.Init.Mode != CAN_TEST_MODE)
+  if (hcan1.Init.Mode != CAN_TEST_MODE || hcan1.Init.Prescaler != CAN_TEST_PRESCALER)
   {
     HAL_CAN_DeInit(&hcan1);
-    hcan1.Init.Mode = CAN_TEST_MODE;
+    hcan1.Init.Mode      = CAN_TEST_MODE;
+    hcan1.Init.Prescaler = CAN_TEST_PRESCALER;
     if (HAL_CAN_Init(&hcan1) != HAL_OK)
     {
       Error_Handler();
     }
   }
 
-  if (CAN_TEST_MODE == CAN_MODE_LOOPBACK)
   {
-    uart_print("\r\nCAN loopback test, 500 kbit/s\r\n");
-  }
-  else if (CAN_TEST_MODE == CAN_MODE_SILENT)
-  {
-    uart_print("\r\nCAN silent-mode listen test, 500 kbit/s\r\n");
-  }
-  else
-  {
-    uart_print("\r\nCAN normal-mode wiring test, 500 kbit/s\r\n");
+    /* Compute the rate from the real CAN clock (APB1) so the banner cannot lie. 16 TQ = 1 + BS1 13 + BS2 2. */
+    char banner[64];
+    const char *mode_name = (CAN_TEST_MODE == CAN_MODE_LOOPBACK) ? "loopback test"
+                          : (CAN_TEST_MODE == CAN_MODE_SILENT)   ? "silent-mode listen test"
+                                                                 : "normal-mode wiring test";
+    snprintf(banner, sizeof(banner), "\r\nCAN %s, %lu kbit/s\r\n", mode_name,
+             (unsigned long)(HAL_RCC_GetPCLK1Freq() / (hcan1.Init.Prescaler * 16U) / 1000U));
+    uart_print(banner);
   }
 
   /* Filter first, then start: frames received before a filter exists would be lost. */
