@@ -16,6 +16,7 @@ static uint32_t      started_rate;  /* 0 = never started */
 static can_hw_mode_t started_mode;
 static can_hw_status_t status;
 static uint32_t      frame_counter;
+static uint32_t      epoch;
 
 void fake_reset(void)
 {
@@ -28,6 +29,7 @@ void fake_reset(void)
   started_mode = CAN_HW_SILENT;
   memset(&status, 0, sizeof(status));
   frame_counter = 0;
+  epoch = 0;
 }
 
 void fake_bus_set(uint32_t rate, uint64_t period_us)
@@ -80,7 +82,7 @@ static void bus_frame(void)
     f.id = 0x100;
     f.dlc = 1;
     f.data[0] = (uint8_t)frame_counter++;
-    autobaud_on_frame(&f, now_us);
+    autobaud_on_frame(&f, epoch, now_us);
   }
   else
   {
@@ -114,6 +116,7 @@ int can_hw_start(const bit_timing_t *bt, can_hw_mode_t mode)
   {
     return -1;
   }
+  epoch++;
   started_rate = bt->bitrate;
   started_mode = mode;
   memset(&status, 0, sizeof(status));  /* like the RCC reset in can_hw.c */
@@ -123,6 +126,11 @@ int can_hw_start(const bit_timing_t *bt, can_hw_mode_t mode)
 void can_hw_status(can_hw_status_t *st)
 {
   *st = status;
+}
+
+uint32_t can_hw_epoch(void)
+{
+  return epoch;
 }
 
 uint32_t can_hw_fifo_overruns(void)

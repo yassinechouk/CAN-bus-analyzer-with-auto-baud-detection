@@ -53,8 +53,9 @@ typedef void (*autobaud_event_fn)(const autobaud_event_t *ev);
 /* Start scanning from the slowest candidate. on_event may be NULL. */
 void autobaud_init(autobaud_mode_t mode, autobaud_event_fn on_event, uint64_t now_us);
 
-/* Give autobaud every valid frame received, with its reception time. */
-void autobaud_on_frame(const can_frame_t *f, uint64_t now_us);
+/* Give autobaud every valid frame received, with the can_hw_epoch() it was received in and
+ * its reception time. Frames from an older epoch (previous rate) are ignored. */
+void autobaud_on_frame(const can_frame_t *f, uint32_t epoch, uint64_t now_us);
 
 /* Advance timers and states; reads the controller error status. Call at least every 1 ms. */
 void autobaud_poll(uint64_t now_us);

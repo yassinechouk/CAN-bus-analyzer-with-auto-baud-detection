@@ -138,6 +138,46 @@ static void test_sparse_bus_locks(void)
   CHECK(lock >= 0 && events[lock].rate == 250000U, "sparse 250k bus did not lock within 30 s");
 }
 
+/* A heartbeat bus (one frame per second, like CANopen) locks and is never reported as an
+ * unknown rate: clean frames at a candidate outweigh rejects at its neighbours. */
+static void test_one_second_bus_locks(void)
+{
+  start(AB_REAL_BUS, 250000, 1050000);  /* 1 Hz with a little jitter */
+  fake_bus_run_until(60 * S_US);
+
+  int lock = find_event(AB_EV_LOCK, 0);
+  CHECK(lock >= 0 && events[lock].rate == 250000U, "1 s heartbeat bus at 250k did not lock within 60 s");
+  int x = find_event(AB_EV_UNKNOWN_RATE, 0);
+  CHECK(x < 0 || (lock >= 0 && x > lock), "1 s heartbeat bus reported as unknown rate before the lock");
+}
+
+/* Frames queued before the controller was restarted belong to the previous rate: they must
+ * not count for the new candidate. A late stamp must not wrap the step time. */
+static void test_stale_frames_ignored(void)
+{
+  can_frame_t f;
+  memset(&f, 0, sizeof(f));
+  f.dlc = 1;
+
+  start(AB_REAL_BUS, 0, 0);
+  fake_bus_run_until(600000);  /* 10k QUIET at 0.5 s, 20k candidate running */
+  uint32_t old_epoch = can_hw_epoch() - 1U;
+  for (int i = 0; i < 3; i++)
+  {
+    autobaud_on_frame(&f, old_epoch, fake_now());
+  }
+  CHECK(count_events(AB_EV_LOCK) == 0, "frames from the previous rate locked the new candidate");
+
+  for (int i = 0; i < 3; i++)
+  {
+    autobaud_on_frame(&f, can_hw_epoch(), 400000);  /* stamped before the step started */
+  }
+  int ok = find_event(AB_EV_LOCK, 0);
+  CHECK(ok >= 0 && events[ok].rate == 20000U, "current-epoch frames did not lock");
+  ok = (ok > 0) ? ok - 1 : 0;
+  CHECK(events[ok].type == AB_EV_STEP && events[ok].ms < 1000U, "step time wrapped: %u ms", (unsigned)events[ok].ms);
+}
+
 /* Empty bus: NO_TRAFFIC after one cycle, then a new cycle 1 s later. */
 static void test_empty_bus(void)
 {
@@ -237,6 +277,8 @@ int main(void)
   test_lock_step_reported();
   test_needs_three_frames();
   test_sparse_bus_locks();
+  test_one_second_bus_locks();
+  test_stale_frames_ignored();
   test_empty_bus();
   test_unknown_rate();
   test_rate_change_relocks();

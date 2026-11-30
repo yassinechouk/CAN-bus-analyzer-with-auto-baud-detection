@@ -15,6 +15,7 @@
 typedef struct
 {
   uint32_t    cycles;  /* CPU cycle counter when the frame was taken from the FIFO */
+  uint32_t    epoch;   /* can_hw_epoch() when the frame was received */
   can_frame_t f;
 } rx_item_t;
 

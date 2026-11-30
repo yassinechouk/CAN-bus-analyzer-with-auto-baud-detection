@@ -83,7 +83,7 @@ void app_loop(void)
   {
     uint64_t t = timebase_extend_us(it.cycles);
     rx_total++;
-    autobaud_on_frame(&it.f, t);
+    autobaud_on_frame(&it.f, it.epoch, t);
     /* Every valid frame is reported, also during the scan (design section 9). */
     send(line, hl_format_frame(line, sizeof(line), t, &it.f));
   }

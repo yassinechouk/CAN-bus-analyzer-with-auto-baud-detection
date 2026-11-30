@@ -44,6 +44,11 @@ typedef struct
  * Returns 0 on success, -1 on failure (bt NULL or HAL error). */
 int can_hw_start(const bit_timing_t *bt, can_hw_mode_t mode);
 
+/* Number of the current controller start, incremented by every can_hw_start(). The RX
+ * interrupt stores it with each frame, so a frame queued before a restart (previous rate)
+ * can be told apart from one received at the current rate. */
+uint32_t can_hw_epoch(void);
+
 /* Received frames are not read here: the RX FIFO0 interrupt takes every frame, stamps it
  * with the cycle counter and pushes it into ringbuf (see ringbuf.h); the main loop pops them.
  * Reading the FIFO elsewhere would compete with the interrupt. */

@@ -11,6 +11,7 @@
 extern CAN_HandleTypeDef hcan1;
 
 static volatile uint32_t fifo_overruns;  /* written in the RX interrupt */
+static volatile uint32_t epoch;          /* written by can_hw_start, read in the RX interrupt */
 
 /* Accept every frame into FIFO0. Without any active filter the bxCAN drops all frames. */
 static int filter_accept_all(void)
@@ -44,6 +45,9 @@ int can_hw_start(const bit_timing_t *bt, can_hw_mode_t mode)
    * back to its reset value, so each candidate rate is judged from a clean state. */
   __HAL_RCC_CAN1_FORCE_RESET();
   __HAL_RCC_CAN1_RELEASE_RESET();
+  /* The old controller is gone (RX interrupt disabled by DeInit): frames from now on belong
+   * to the new rate. */
+  epoch++;
 
   /* bit_timing stores real quanta counts; the BTR register stores "value - 1" at a fixed
    * position, which is exactly what the HAL CAN_BS1_xTQ / CAN_BS2_xTQ / CAN_SJW_xTQ codes are. */
@@ -79,6 +83,7 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan)
   while (HAL_CAN_GetRxFifoFillLevel(hcan, CAN_RX_FIFO0) > 0U)
   {
     it.cycles = timebase_cycles();
+    it.epoch  = epoch;
     memset(&it.f, 0, sizeof(it.f));
     if (HAL_CAN_GetRxMessage(hcan, CAN_RX_FIFO0, &header, it.f.data) != HAL_OK)
     {
@@ -94,6 +99,11 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan)
     }
     (void)ringbuf_push(&it);  /* a full queue counts the drop itself */
   }
+}
+
+uint32_t can_hw_epoch(void)
+{
+  return epoch;
 }
 
 void can_hw_status(can_hw_status_t *st)

@@ -234,6 +234,15 @@ Firmware built with `APP_BENCH_ACK 1` (the repo keeps 0), 2 Mbaud. Pi: one held 
 - End of run: Pi down, `U silence 0`, then the scan cycles with QUIET at every rate.
 - 22090 lines, 0 malformed.
 
+## C10: fixes after the final review (2026-11-30) - pass
+
+An independent review of the whole firmware found two issues, both reproduced by a host test before the fix:
+
+- A heartbeat bus (one frame every 1.05 s at 250k) never locked and was reported as `X`. Fix: each clean frame extends the confirmation time, and clean frames win over rejects at the end of a cycle. Test `test_one_second_bus_locks`.
+- A frame queued just before a candidate change could count for the new rate and print a wrapped step time (`4294967 ms`). Fix: an epoch number from `can_hw_start` stored with each frame; frames from an older epoch are ignored; the step time never wraps. Test `test_stale_frames_ignored` (a mutation removing the guard printed `1271310219 ms`).
+- Host tests: 482 checks, 0 failures. Bench regression (real-bus mode, same sequence as C8): `L 125000 875`, `L 250000 1502`, `L 500000 2501`, `L 1000000 3001`, `N` with the bus off, `X` at 83.3k, 0 malformed lines.
+- A sparse bus cannot be produced on this bench: the Pi alone repeats an unacknowledged frame without pause, so the heartbeat case rests on the host test.
+
 ## Pending
 
 - Project A complete. Next: project B (ECU network simulation on the Pi), project C (dashboard).

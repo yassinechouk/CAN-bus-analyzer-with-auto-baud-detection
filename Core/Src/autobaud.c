@@ -13,7 +13,7 @@
  * after a frame and needs the next one inside its window (design value 50 ms, raised to
  * 500 ms so buses sending every few hundred ms still lock; see MEASUREMENTS.md). */
 #define AB_WINDOW_FLOOR_US    500000U
-#define AB_CONFIRM_TIMEOUT_US 2000000U   /* after a first clean frame, time to get the others */
+#define AB_CONFIRM_TIMEOUT_US 2000000U   /* after each clean frame, time to get the next one */
 #define AB_SILENCE_TIMEOUT_US 2000000U   /* locked with no frame for this long: lock lost */
 #define AB_RETRY_DELAY_US     1000000U   /* wait after NO_TRAFFIC or UNKNOWN_RATE */
 
@@ -44,6 +44,10 @@ static void emit(autobaud_event_type_t type, uint32_t rate, hl_step_t step, uint
 
 static uint32_t elapsed_ms(uint64_t from_us, uint64_t now_us)
 {
+  if (now_us < from_us)
+  {
+    return 0;  /* a frame stamped just before the step started: never wrap */
+  }
   return (uint32_t)((now_us - from_us) / 1000U);
 }
 
@@ -82,15 +86,17 @@ static void begin_scan(uint64_t now_us)
 
 static void end_of_cycle(uint64_t now_us)
 {
-  if (any_reject)
+  if (any_ok)
+  {
+    /* Clean frames at some candidate, but too few to confirm (sparse bus): try again at once.
+     * This wins over rejects at other candidates, which a sparse bus also produces. */
+    begin_cycle(now_us);
+  }
+  else if (any_reject)
   {
     state = AB_UNKNOWN_RATE;
     retry_at_us = now_us + AB_RETRY_DELAY_US;
     emit(AB_EV_UNKNOWN_RATE, 0, HL_STEP_QUIET, 0, 0, NULL, 0);
-  }
-  else if (any_ok)
-  {
-    begin_cycle(now_us);  /* traffic, but too little to confirm yet: try again at once */
   }
   else
   {
@@ -135,9 +141,14 @@ void autobaud_init(autobaud_mode_t m, autobaud_event_fn cb, uint64_t now_us)
   begin_scan(now_us);
 }
 
-void autobaud_on_frame(const can_frame_t *f, uint64_t now_us)
+void autobaud_on_frame(const can_frame_t *f, uint32_t epoch, uint64_t now_us)
 {
   (void)f;
+
+  if (epoch != can_hw_epoch())
+  {
+    return;  /* queued before the last restart: it belongs to the previous rate */
+  }
 
   if (state == AB_LOCKED)
   {
@@ -157,10 +168,9 @@ void autobaud_on_frame(const can_frame_t *f, uint64_t now_us)
   }
 
   clean_frames++;
-  if (clean_frames == 1U)
-  {
-    confirm_end_us = now_us + AB_CONFIRM_TIMEOUT_US;  /* the first frame extends the window */
-  }
+  /* Each clean frame extends the window, so a bus sending every second (heartbeat) has time
+   * to deliver its 3 frames even with some jitter. */
+  confirm_end_us = now_us + AB_CONFIRM_TIMEOUT_US;
   if (clean_frames >= AB_LOCK_FRAMES)
   {
     lock(now_us);
