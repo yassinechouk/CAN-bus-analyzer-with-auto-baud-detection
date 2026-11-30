@@ -35,6 +35,9 @@
 #define TX_ID         0x123U  /* standard 11-bit identifier of our test frame */
 #define TX_PERIOD_MS  1000U   /* one frame per second */
 #define RX_TIMEOUT_MS 100U    /* a looped-back frame arrives in microseconds; 100 ms means "lost" */
+/* Test mode: CAN_MODE_LOOPBACK (B1, internal only) or CAN_MODE_NORMAL (B2, real transceiver).
+ * Chosen here, not in the .ioc, so CubeMX regeneration cannot change it. */
+#define CAN_TEST_MODE CAN_MODE_NORMAL
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -63,6 +66,7 @@ static void MX_USART2_UART_Init(void);
 /* USER CODE BEGIN PFP */
 static void uart_print(const char *text);
 static void can_filter_accept_all(void);
+static void can_print_status(void);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -102,7 +106,20 @@ int main(void)
   MX_CAN1_Init();
   MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
-  uart_print("\r\nCAN loopback test, 500 kbit/s\r\n");
+  /* The generated init uses Loopback. Re-init with the mode chosen in CAN_TEST_MODE;
+   * DeInit/Init is the supported way to change the mode of an initialized bxCAN. */
+  if (hcan1.Init.Mode != CAN_TEST_MODE)
+  {
+    HAL_CAN_DeInit(&hcan1);
+    hcan1.Init.Mode = CAN_TEST_MODE;
+    if (HAL_CAN_Init(&hcan1) != HAL_OK)
+    {
+      Error_Handler();
+    }
+  }
+
+  uart_print(CAN_TEST_MODE == CAN_MODE_LOOPBACK ? "\r\nCAN loopback test, 500 kbit/s\r\n"
+                                                : "\r\nCAN normal-mode wiring test, 500 kbit/s\r\n");
 
   /* Filter first, then start: frames received before a filter exists would be lost. */
   can_filter_accept_all();
@@ -159,6 +176,8 @@ int main(void)
         uart_print("RX timeout (no frame received)\r\n");
       }
     }
+
+    can_print_status();  /* the error counters show whether the wiring works, see can_print_status() */
 
     tx_data[7]++;  /* next frame carries the next counter value */
 
@@ -337,6 +356,26 @@ static void MX_GPIO_Init(void)
 static void uart_print(const char *text)
 {
   HAL_UART_Transmit(&huart2, (const uint8_t *)text, (uint16_t)strlen(text), HAL_MAX_DELAY);
+}
+
+/* Print the bxCAN error state read straight from the ESR register.
+ * LEC = last error code. With a lone node and a correct wiring, the expected value is "ACK":
+ * our bits went out through the transceiver and came back on RX unchanged (no bit error),
+ * and only the acknowledge from a second node is missing.
+ * "bit0"/"bit1" mean the bus level read back differs from what we sent: check TX/RX/power wiring. */
+static void can_print_status(void)
+{
+  static const char *const lec_text[8] = {"none", "stuff", "form", "ACK", "bit1", "bit0", "CRC", "sw"};
+  uint32_t esr = hcan1.Instance->ESR;
+  char line[80];
+
+  snprintf(line, sizeof(line), "  TEC=%lu REC=%lu LEC=%s%s%s\r\n",
+           (unsigned long)((esr & CAN_ESR_TEC) >> CAN_ESR_TEC_Pos),
+           (unsigned long)((esr & CAN_ESR_REC) >> CAN_ESR_REC_Pos),
+           lec_text[(esr & CAN_ESR_LEC) >> CAN_ESR_LEC_Pos],
+           (esr & CAN_ESR_EPVF) ? " error-passive" : "",
+           (esr & CAN_ESR_BOFF) ? " BUS-OFF" : "");
+  uart_print(line);
 }
 
 /* Accept every frame into FIFO0. Without any filter the bxCAN drops all frames. */
