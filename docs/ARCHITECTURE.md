@@ -18,7 +18,7 @@ Out of scope for the first version: transmitting frames, CAN-FD (planned as an e
 | Role | Board | CAN transceiver |
 |---|---|---|
 | Analyzer (device under development) | NUCLEO-L476RG (bxCAN, classic CAN) | SN65HVD230 module A |
-| Traffic generator and reference (second node, also provides the ACK) | Raspberry Pi + Waveshare RS485 CAN HAT (MCP2515 with 12 MHz crystal, SocketCAN `can0`; CAN on screw terminals H and L, A/B is RS485 and unused) | transceiver on the HAT |
+| Traffic generator and reference (second node, also provides the ACK) | Raspberry Pi 5 (Ubuntu 24.04) + Waveshare RS485 CAN HAT (MCP2515 with 12 MHz crystal, SPI0 CE0, interrupt GPIO25, SocketCAN `can0`; CAN on screw terminals H and L, A/B is RS485 and unused) | transceiver on the HAT |
 
 The two nodes are required: a lone transmitter gets no ACK and retransmits forever, and the analyzer itself never acknowledges (silent mode).
 
@@ -126,7 +126,7 @@ Optional refinement (**planned**): measure the shortest dominant pulse with a ti
 
 1. CAN fundamentals (done)
 2. Bench wiring and bus check (second node changed to Raspberry Pi + CAN HAT)
-3. Receive at a known bit rate (loopback first, then bus, then silent mode)
+3. Receive at a known bit rate (loopback first, then bus, then silent mode): loopback and bus done (see MEASUREMENTS.md), silent mode next
 4. Bit-timing calculation and verification
 5. Auto-baud
 6. Reliable capture (no loss under load)
