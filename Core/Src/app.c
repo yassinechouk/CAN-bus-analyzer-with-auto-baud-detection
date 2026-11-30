@@ -6,6 +6,8 @@
 #include "autobaud.h"
 #include "can_hw.h"
 #include "host_link_format.h"
+#include "ringbuf.h"
+#include "timebase.h"
 
 extern UART_HandleTypeDef huart2;
 
@@ -18,11 +20,10 @@ static void send(const char *line, size_t len)
   }
 }
 
-/* Microseconds since boot. Millisecond resolution for now; plan Task 6 adds a cycle-counter
- * time base. */
+/* Microseconds since boot, from the 80 MHz cycle counter. */
 static uint64_t now_us(void)
 {
-  return (uint64_t)HAL_GetTick() * 1000U;
+  return timebase_extend_us(timebase_cycles());
 }
 
 static void on_event(const autobaud_event_t *ev)
@@ -45,21 +46,24 @@ void app_init(void)
 {
   char line[32];
 
+  timebase_init();
+  ringbuf_reset();
   send(line, hl_format_boot(line, sizeof(line), APP_VERSION, APP_BENCH_ACK));
   autobaud_init(APP_BENCH_ACK ? AB_BENCH_ACK : AB_REAL_BUS, on_event, now_us());
 }
 
 void app_loop(void)
 {
-  can_frame_t f;
+  rx_item_t it;
   char line[64];
 
-  while (can_hw_read(&f))
+  /* Frames were stamped by the RX interrupt; convert the stamp here, in the main loop. */
+  while (ringbuf_pop(&it))
   {
-    uint64_t t = now_us();
-    autobaud_on_frame(&f, t);
+    uint64_t t = timebase_extend_us(it.cycles);
+    autobaud_on_frame(&it.f, t);
     /* Every valid frame is reported, also during the scan (design section 9). */
-    send(line, hl_format_frame(line, sizeof(line), t, &f));
+    send(line, hl_format_frame(line, sizeof(line), t, &it.f));
   }
   autobaud_poll(now_us());
 }

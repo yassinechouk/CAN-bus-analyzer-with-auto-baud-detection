@@ -120,12 +120,6 @@ int can_hw_start(const bit_timing_t *bt, can_hw_mode_t mode)
   return 0;
 }
 
-int can_hw_read(can_frame_t *f)
-{
-  (void)f;
-  return 0;  /* frames are pushed with autobaud_on_frame() by bus_frame() */
-}
-
 void can_hw_status(can_hw_status_t *st)
 {
   *st = status;

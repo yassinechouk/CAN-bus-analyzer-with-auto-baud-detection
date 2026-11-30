@@ -44,9 +44,9 @@ typedef struct
  * Returns 0 on success, -1 on failure (bt NULL or HAL error). */
 int can_hw_start(const bit_timing_t *bt, can_hw_mode_t mode);
 
-/* Read one frame from RX FIFO0 into f. Returns 1 if a frame was read, 0 if the FIFO was
- * empty. Never blocks. */
-int can_hw_read(can_frame_t *f);
+/* Received frames are not read here: the RX FIFO0 interrupt takes every frame, stamps it
+ * with the cycle counter and pushes it into ringbuf (see ringbuf.h); the main loop pops them.
+ * Reading the FIFO elsewhere would compete with the interrupt. */
 
 /* Current error state. */
 void can_hw_status(can_hw_status_t *st);

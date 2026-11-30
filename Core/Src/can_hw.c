@@ -4,11 +4,13 @@
 #include <string.h>
 #include "main.h"
 #include "can_hw.h"
+#include "ringbuf.h"
+#include "timebase.h"
 
 /* Handle created by the CubeMX code in main.c. */
 extern CAN_HandleTypeDef hcan1;
 
-static uint32_t fifo_overruns;
+static volatile uint32_t fifo_overruns;  /* written in the RX interrupt */
 
 /* Accept every frame into FIFO0. Without any active filter the bxCAN drops all frames. */
 static int filter_accept_all(void)
@@ -51,44 +53,47 @@ int can_hw_start(const bit_timing_t *bt, can_hw_mode_t mode)
   hcan1.Init.SyncJumpWidth = ((uint32_t)bt->sjw_tq - 1U) << CAN_BTR_SJW_Pos;
   hcan1.Init.Mode          = (mode == CAN_HW_SILENT) ? CAN_MODE_SILENT : CAN_MODE_NORMAL;
 
-  if (HAL_CAN_Init(&hcan1) != HAL_OK || filter_accept_all() != 0 || HAL_CAN_Start(&hcan1) != HAL_OK)
+  /* MspInit (called by HAL_CAN_Init) enables CAN1_RX0_IRQn in the NVIC; this enables the
+   * "message pending in FIFO0" source inside the bxCAN. */
+  if (HAL_CAN_Init(&hcan1) != HAL_OK || filter_accept_all() != 0 || HAL_CAN_Start(&hcan1) != HAL_OK ||
+      HAL_CAN_ActivateNotification(&hcan1, CAN_IT_RX_FIFO0_MSG_PENDING) != HAL_OK)
   {
     return -1;
   }
   return 0;
 }
 
-int can_hw_read(can_frame_t *f)
+/* RX FIFO0 interrupt (called by HAL_CAN_IRQHandler from CAN1_RX0_IRQHandler). Kept short:
+ * stamp, convert, queue. Formatting happens in the main loop (ARCHITECTURE.md design rule). */
+void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan)
 {
   CAN_RxHeaderTypeDef header;
+  rx_item_t it;
 
-  /* Check the overrun flag on every read so that no overrun event goes uncounted. */
-  if (__HAL_CAN_GET_FLAG(&hcan1, CAN_FLAG_FOV0))
+  if (__HAL_CAN_GET_FLAG(hcan, CAN_FLAG_FOV0))
   {
-    fifo_overruns++;
-    __HAL_CAN_CLEAR_FLAG(&hcan1, CAN_FLAG_FOV0);
+    fifo_overruns++;  /* the hardware FIFO overflowed before we could empty it */
+    __HAL_CAN_CLEAR_FLAG(hcan, CAN_FLAG_FOV0);
   }
 
-  if (HAL_CAN_GetRxFifoFillLevel(&hcan1, CAN_RX_FIFO0) == 0U)
+  while (HAL_CAN_GetRxFifoFillLevel(hcan, CAN_RX_FIFO0) > 0U)
   {
-    return 0;
+    it.cycles = timebase_cycles();
+    memset(&it.f, 0, sizeof(it.f));
+    if (HAL_CAN_GetRxMessage(hcan, CAN_RX_FIFO0, &header, it.f.data) != HAL_OK)
+    {
+      break;
+    }
+    it.f.ext = (header.IDE == CAN_ID_EXT) ? 1U : 0U;
+    it.f.id  = it.f.ext ? header.ExtId : header.StdId;
+    it.f.rtr = (header.RTR == CAN_RTR_REMOTE) ? 1U : 0U;
+    it.f.dlc = (uint8_t)((header.DLC > 8U) ? 8U : header.DLC);
+    if (it.f.rtr)
+    {
+      memset(it.f.data, 0, sizeof(it.f.data));  /* a remote frame carries no data on the bus */
+    }
+    (void)ringbuf_push(&it);  /* a full queue counts the drop itself */
   }
-
-  memset(f, 0, sizeof(*f));
-  if (HAL_CAN_GetRxMessage(&hcan1, CAN_RX_FIFO0, &header, f->data) != HAL_OK)
-  {
-    return 0;
-  }
-
-  f->ext = (header.IDE == CAN_ID_EXT) ? 1U : 0U;
-  f->id  = f->ext ? header.ExtId : header.StdId;
-  f->rtr = (header.RTR == CAN_RTR_REMOTE) ? 1U : 0U;
-  f->dlc = (uint8_t)((header.DLC > 8U) ? 8U : header.DLC);
-  if (f->rtr)
-  {
-    memset(f->data, 0, sizeof(f->data));  /* a remote frame carries no data on the bus */
-  }
-  return 1;
 }
 
 void can_hw_status(can_hw_status_t *st)
