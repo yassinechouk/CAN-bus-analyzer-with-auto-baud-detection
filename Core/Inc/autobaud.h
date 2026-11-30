@@ -1,0 +1,67 @@
+/**
+ * autobaud: finds the bit rate of the bus among the bit_timing candidates (design section 9).
+ *
+ * Non-blocking state machine. The application feeds it every valid frame through
+ * autobaud_on_frame() and calls autobaud_poll() often from the main loop; autobaud reads only
+ * the error status of the controller (can_hw) and reports what it does through a callback.
+ * Plain C, no HAL: host tests link tests/fake_can_hw.c instead of can_hw.c.
+ */
+#ifndef AUTOBAUD_H
+#define AUTOBAUD_H
+
+#include <stdint.h>
+#include "bit_timing.h"
+#include "can_frame.h"
+#include "host_link_format.h"
+
+typedef enum
+{
+  AB_REAL_BUS,   /* always silent: never drives the bus */
+  AB_BENCH_ACK   /* silent while scanning, acknowledges (normal mode) once locked */
+} autobaud_mode_t;
+
+typedef enum
+{
+  AB_SCAN,
+  AB_LOCKED,
+  AB_NO_TRAFFIC,
+  AB_UNKNOWN_RATE
+} autobaud_state_t;
+
+typedef enum
+{
+  AB_EV_STEP,          /* one candidate judged: step, ms, detail */
+  AB_EV_LOCK,          /* locked: rate, ms = scan time */
+  AB_EV_LOST,          /* lock lost: reason, error_frames */
+  AB_EV_NO_TRAFFIC,    /* a full cycle with no traffic on any rate */
+  AB_EV_UNKNOWN_RATE   /* a full cycle with errors but no rate accepted */
+} autobaud_event_type_t;
+
+typedef struct
+{
+  autobaud_event_type_t type;
+  uint32_t    rate;          /* candidate or locked rate, bit/s */
+  hl_step_t   step;          /* AB_EV_STEP only */
+  uint32_t    ms;            /* step duration, or scan time for AB_EV_LOCK */
+  uint32_t    detail;        /* can_lec_t for REJECT, clean frame count for OK */
+  const char *reason;        /* AB_EV_LOST: "errors" or "silence" */
+  uint32_t    error_frames;  /* AB_EV_LOST: error flags sent by the analyzer (0 in AB_REAL_BUS) */
+} autobaud_event_t;
+
+typedef void (*autobaud_event_fn)(const autobaud_event_t *ev);
+
+/* Start scanning from the slowest candidate. on_event may be NULL. */
+void autobaud_init(autobaud_mode_t mode, autobaud_event_fn on_event, uint64_t now_us);
+
+/* Give autobaud every valid frame received, with its reception time. */
+void autobaud_on_frame(const can_frame_t *f, uint64_t now_us);
+
+/* Advance timers and states; reads the controller error status. Call at least every 1 ms. */
+void autobaud_poll(uint64_t now_us);
+
+autobaud_state_t autobaud_state(void);
+
+/* The locked entry, or NULL when not locked. */
+const bit_timing_t *autobaud_locked_rate(void);
+
+#endif /* AUTOBAUD_H */

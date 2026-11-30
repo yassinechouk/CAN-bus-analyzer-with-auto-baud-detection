@@ -1,0 +1,242 @@
+/**
+ * autobaud: bit-rate detection state machine. See autobaud.h and design section 9.
+ */
+#include <stddef.h>
+#include "autobaud.h"
+#include "can_hw.h"
+
+#define AB_LOCK_FRAMES        3U         /* clean frames needed to lock */
+#define AB_WINDOW_FRAMES      5U         /* window covers at least this many longest frames */
+#define AB_FRAME_BITS         135U       /* longest classic frame with stuffing, in bits */
+/* Floor of the listening window. It must exceed the gap between two frames on the bus:
+ * the candidate before the right one is rejected at a frame, so the right one starts just
+ * after a frame and needs the next one inside its window (design value 50 ms, raised to
+ * 500 ms so buses sending every few hundred ms still lock; see MEASUREMENTS.md). */
+#define AB_WINDOW_FLOOR_US    500000U
+#define AB_CONFIRM_TIMEOUT_US 2000000U   /* after a first clean frame, time to get the others */
+#define AB_SILENCE_TIMEOUT_US 2000000U   /* locked with no frame for this long: lock lost */
+#define AB_RETRY_DELAY_US     1000000U   /* wait after NO_TRAFFIC or UNKNOWN_RATE */
+
+static autobaud_mode_t   mode;
+static autobaud_event_fn on_event;
+static autobaud_state_t  state;
+
+static size_t   idx;             /* current candidate (SCAN) or locked entry (LOCKED) */
+static uint64_t step_start_us;   /* when the current candidate was started */
+static uint64_t window_us;       /* listening window of the current candidate */
+static uint32_t clean_frames;    /* clean frames seen at the current candidate */
+static uint64_t confirm_end_us;  /* deadline once the first clean frame arrived */
+static int      any_reject;      /* in this cycle */
+static int      any_ok;          /* in this cycle */
+static uint64_t scan_start_us;   /* start of the scan that will lead to the lock */
+static uint64_t last_frame_us;   /* LOCKED: time of the last frame */
+static uint64_t retry_at_us;     /* NO_TRAFFIC / UNKNOWN_RATE: when to scan again */
+
+static void emit(autobaud_event_type_t type, uint32_t rate, hl_step_t step, uint32_t ms,
+                 uint32_t detail, const char *reason, uint32_t error_frames)
+{
+  if (on_event != NULL)
+  {
+    autobaud_event_t ev = {type, rate, step, ms, detail, reason, error_frames};
+    on_event(&ev);
+  }
+}
+
+static uint32_t elapsed_ms(uint64_t from_us, uint64_t now_us)
+{
+  return (uint32_t)((now_us - from_us) / 1000U);
+}
+
+/* Error seen since the last (re)start: any receive error or a protocol error code. */
+static int has_error(const can_hw_status_t *st)
+{
+  return st->rec > 0U || (st->lec >= CAN_LEC_STUFF && st->lec <= CAN_LEC_CRC);
+}
+
+static void start_candidate(uint64_t now_us)
+{
+  const bit_timing_t *bt = bit_timing_get(idx);
+  uint64_t frames_window = (uint64_t)AB_WINDOW_FRAMES * AB_FRAME_BITS * 1000000U / bt->bitrate;
+
+  (void)can_hw_start(bt, CAN_HW_SILENT);  /* full re-init: error counters back to 0 */
+  step_start_us = now_us;
+  window_us     = (frames_window > AB_WINDOW_FLOOR_US) ? frames_window : AB_WINDOW_FLOOR_US;
+  clean_frames  = 0;
+  confirm_end_us = 0;
+}
+
+static void begin_cycle(uint64_t now_us)
+{
+  state      = AB_SCAN;
+  idx        = 0;
+  any_reject = 0;
+  any_ok     = 0;
+  start_candidate(now_us);
+}
+
+static void begin_scan(uint64_t now_us)
+{
+  scan_start_us = now_us;
+  begin_cycle(now_us);
+}
+
+static void end_of_cycle(uint64_t now_us)
+{
+  if (any_reject)
+  {
+    state = AB_UNKNOWN_RATE;
+    retry_at_us = now_us + AB_RETRY_DELAY_US;
+    emit(AB_EV_UNKNOWN_RATE, 0, HL_STEP_QUIET, 0, 0, NULL, 0);
+  }
+  else if (any_ok)
+  {
+    begin_cycle(now_us);  /* traffic, but too little to confirm yet: try again at once */
+  }
+  else
+  {
+    state = AB_NO_TRAFFIC;
+    retry_at_us = now_us + AB_RETRY_DELAY_US;
+    emit(AB_EV_NO_TRAFFIC, 0, HL_STEP_QUIET, 0, 0, NULL, 0);
+  }
+}
+
+static void next_candidate(uint64_t now_us)
+{
+  idx++;
+  if (idx >= bit_timing_count())
+  {
+    end_of_cycle(now_us);
+  }
+  else
+  {
+    start_candidate(now_us);
+  }
+}
+
+static void lock(uint64_t now_us)
+{
+  const bit_timing_t *bt = bit_timing_get(idx);
+
+  emit(AB_EV_STEP, bt->bitrate, HL_STEP_OK, elapsed_ms(step_start_us, now_us), clean_frames, NULL, 0);
+  state = AB_LOCKED;
+  last_frame_us = now_us;
+  if (mode == AB_BENCH_ACK)
+  {
+    /* The rate is confirmed: acknowledge from now on so the bench network can flow. */
+    (void)can_hw_start(bt, CAN_HW_NORMAL);
+  }
+  emit(AB_EV_LOCK, bt->bitrate, HL_STEP_OK, elapsed_ms(scan_start_us, now_us), 0, NULL, 0);
+}
+
+void autobaud_init(autobaud_mode_t m, autobaud_event_fn cb, uint64_t now_us)
+{
+  mode = m;
+  on_event = cb;
+  begin_scan(now_us);
+}
+
+void autobaud_on_frame(const can_frame_t *f, uint64_t now_us)
+{
+  (void)f;
+
+  if (state == AB_LOCKED)
+  {
+    last_frame_us = now_us;
+    return;
+  }
+  if (state != AB_SCAN)
+  {
+    return;
+  }
+
+  can_hw_status_t st;
+  can_hw_status(&st);
+  if (has_error(&st))
+  {
+    return;  /* autobaud_poll() rejects this candidate */
+  }
+
+  clean_frames++;
+  if (clean_frames == 1U)
+  {
+    confirm_end_us = now_us + AB_CONFIRM_TIMEOUT_US;  /* the first frame extends the window */
+  }
+  if (clean_frames >= AB_LOCK_FRAMES)
+  {
+    lock(now_us);
+  }
+}
+
+void autobaud_poll(uint64_t now_us)
+{
+  can_hw_status_t st;
+
+  switch (state)
+  {
+    case AB_SCAN:
+    {
+      uint32_t rate = bit_timing_get(idx)->bitrate;
+      can_hw_status(&st);
+      if (has_error(&st))
+      {
+        any_reject = 1;
+        emit(AB_EV_STEP, rate, HL_STEP_REJECT, elapsed_ms(step_start_us, now_us), (uint32_t)st.lec, NULL, 0);
+        next_candidate(now_us);
+      }
+      else if (clean_frames > 0U)
+      {
+        if (now_us >= confirm_end_us)
+        {
+          any_ok = 1;
+          emit(AB_EV_STEP, rate, HL_STEP_OK, elapsed_ms(step_start_us, now_us), clean_frames, NULL, 0);
+          next_candidate(now_us);
+        }
+      }
+      else if (now_us - step_start_us >= window_us)
+      {
+        emit(AB_EV_STEP, rate, HL_STEP_QUIET, elapsed_ms(step_start_us, now_us), 0, NULL, 0);
+        next_candidate(now_us);
+      }
+      break;
+    }
+
+    case AB_LOCKED:
+      can_hw_status(&st);
+      if (has_error(&st))
+      {
+        /* In bench ACK the controller is in normal mode and has answered each error with an
+         * error flag: one per receive error counted. In real-bus mode it is silent. */
+        uint32_t error_frames = (mode == AB_BENCH_ACK) ? st.rec : 0U;
+        if (mode == AB_BENCH_ACK && error_frames == 0U)
+        {
+          error_frames = 1U;
+        }
+        emit(AB_EV_LOST, bit_timing_get(idx)->bitrate, HL_STEP_QUIET, 0, 0, "errors", error_frames);
+        begin_scan(now_us);  /* back to silent mode at once */
+      }
+      else if (now_us - last_frame_us >= AB_SILENCE_TIMEOUT_US)
+      {
+        emit(AB_EV_LOST, bit_timing_get(idx)->bitrate, HL_STEP_QUIET, 0, 0, "silence", 0);
+        begin_scan(now_us);
+      }
+      break;
+
+    case AB_NO_TRAFFIC:
+    case AB_UNKNOWN_RATE:
+      if (now_us >= retry_at_us)
+      {
+        begin_scan(now_us);
+      }
+      break;
+  }
+}
+
+autobaud_state_t autobaud_state(void)
+{
+  return state;
+}
+
+const bit_timing_t *autobaud_locked_rate(void)
+{
+  return (state == AB_LOCKED) ? bit_timing_get(idx) : NULL;
+}

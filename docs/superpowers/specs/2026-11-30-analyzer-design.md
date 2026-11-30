@@ -110,6 +110,7 @@ States: `SCAN`, `LOCKED`, `NO_TRAFFIC`, `UNKNOWN_RATE`.
   - 3 valid frames and no error: lock (`LOCKED`);
   - window over with no frame and no error: QUIET, next rate.
   - Window per rate: at least 5 times the longest frame at that rate (about 135 bits with stuffing), with a floor of 50 ms. Example: 10 kbit/s, 135 bit x 100 us x 5 = 67.5 ms. Exact values tuned and recorded in `MEASUREMENTS.md`.
+  - *(Tuned in Task 3)* The floor is **500 ms**, not 50 ms: the candidate before the right one is rejected at a frame, so the right one starts just after a frame and must still be listening when the next one comes. A 50 ms floor made buses with frames every 100 ms or more never lock (host test with the floor at 50 ms: 5 failures). Cost: an empty bus takes 4.5 s per cycle instead of 0.45 s.
   - *(Builder's call, after review)* The first clean frame **extends** the window: the step then keeps listening until 3 clean frames (lock), an error (REJECT), or a confirm timeout of 2 s with no error. A step that ends on that timeout with 1 or 2 clean frames reports `S <rate> OK <ms> <n>` and is not a lock. This lets sparse real buses (one frame every few hundred ms) lock instead of looping on `N`.
   - *(Builder's call)* A step that locks also prints its `S <rate> OK <ms> 3` line, then the `L` line.
   - After a full cycle: all QUIET gives `NO_TRAFFIC`; some REJECT but no lock gives `UNKNOWN_RATE`; *(builder's call)* OK steps without any lock (no REJECT) start a new cycle at once, since the bus has traffic but too little to confirm yet.
