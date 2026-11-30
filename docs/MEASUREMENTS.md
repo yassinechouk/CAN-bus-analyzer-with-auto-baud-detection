@@ -125,6 +125,25 @@ restart rate=500000 rx=0 ovr=0 REC=0 TEC=0 LEC=none              (clean state af
 
 FIFO overruns: one event per second during the flood, exactly when the test prints its summary line with a blocking UART write (about 5 ms, during which about 18 frames arrive for a 3-message FIFO). It is a limit of polling plus blocking output, made visible by the counter; capture by interrupt with a ring buffer (plan Task 6) removes it.
 
+## C4: auto-baud on the bench, real-bus mode (2026-11-30) - pass
+
+Firmware: `app` + `autobaud` + `can_hw`, `APP_BENCH_ACK 0` (always silent), UART 115200 baud (blocking, temporary). Pi: for each rate, `can0` up, one `cansend can0 0C0#1F40003C00000000` (retransmitted by the Pi for the whole period, nobody acknowledges), 8 s per rate; then bus off 10 s; then 83.333 kbit/s for 10 s.
+
+| Pi bus | Analyzer lines (QUIET runs shortened) | Scan time |
+|---|---|---|
+| 125k | `S 20000 REJECT 277 stuff`, `S 50000 REJECT 17 stuff`, `S 100000 REJECT 4 crc`, `S 125000 OK 10 3`, `L 125000 808` | 0.81 s |
+| 250k | `U errors 0`, ..., `S 125000 REJECT 3 stuff`, `S 250000 OK 10 3`, `L 250000 1515` | 1.5 s |
+| 500k | `U errors 0`, ..., `S 250000 REJECT 2 stuff`, `S 500000 OK 9 3`, `L 500000 2511` | 2.5 s |
+| 1M | `U errors 0`, ..., `S 800000 REJECT 2 stuff`, `S 1000000 OK 9 3`, `L 1000000 3013` | 3.0 s |
+| off | `U silence 0` after 2 s, then 9 x QUIET and `N` every cycle | - |
+| 83.3k (not in the table) | slow candidates QUIET, all others REJECT (stuff), `X` at every cycle, never a lock | - |
+
+- Every table rate the MCP2515 supports was found; every wrong candidate was rejected or quiet; no false lock, also at 2x / 0.5x of the real rate.
+- `U errors 0`: in real-bus mode the analyzer is silent, it sent no error frame.
+- Candidates much slower than the bus (10k, sometimes 20k to 50k, for a 500k or 1M bus) are QUIET instead of REJECT: seen with a long bit time, a short fast frame is not taken for a start of frame, so the controller flags no error. Each such step costs the full 500 ms window; this is why detection takes longer for fast buses. Possible improvement later: start the scan at the last locked or most common rate.
+- 1 Mbit/s works on the bench with the HSI-based 80 MHz clock (room temperature).
+- 7765 `F` lines were printed during the 62 s run at 115200 baud; with the blocking UART many more frames were lost as FIFO overruns. The link speed and capture are plan Tasks 6 and 7.
+
 ## Pending
 
 - Auto-baud: bit_timing table, state machine (tested on the PC first), then on the bench at each candidate rate.

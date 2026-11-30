@@ -21,10 +21,8 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-#include <stdio.h>   /* snprintf, to build text lines */
-#include <string.h>  /* strlen, to know how many bytes to send */
-#include "bit_timing.h"
-#include "can_hw.h"
+#include "app.h"
+
 
 /* USER CODE END Includes */
 
@@ -35,12 +33,7 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-/* Task 1 bench test of can_hw: listen at TEST_FIRST_RATE, then restart at TEST_SECOND_RATE
- * after TEST_SWITCH_MS. With the Pi flooding at 500 kbit/s, REC rises at 250k and must read 0
- * right after the restart (a re-init must clear the error counters, lesson of B3b). */
-#define TEST_FIRST_RATE  250000U
-#define TEST_SECOND_RATE 500000U
-#define TEST_SWITCH_MS   8000U
+
 
 /* USER CODE END PD */
 
@@ -64,8 +57,7 @@ static void MX_GPIO_Init(void);
 static void MX_CAN1_Init(void);
 static void MX_USART2_UART_Init(void);
 /* USER CODE BEGIN PFP */
-static void uart_print(const char *text);
-static void print_status(const char *prefix, uint32_t rate, uint32_t rx_count);
+
 
 /* USER CODE END PFP */
 
@@ -106,15 +98,8 @@ int main(void)
   MX_CAN1_Init();
   MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
-  uart_print("\r\ncan_hw bench test (Task 1)\r\n");
-  if (can_hw_start(bit_timing_find(TEST_FIRST_RATE), CAN_HW_SILENT) != 0)
-  {
-    Error_Handler();
-  }
-  print_status("start", TEST_FIRST_RATE, 0);
+  app_init();
 
-  uint32_t rate     = TEST_FIRST_RATE;
-  uint32_t switched = 0;
 
   /* USER CODE END 2 */
 
@@ -125,28 +110,9 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-    /* Drain the FIFO for one second, then print one summary line. */
-    uint32_t t_start  = HAL_GetTick();
-    uint32_t rx_count = 0;
-    can_frame_t frame;
-
-    while ((HAL_GetTick() - t_start) < 1000U)
-    {
-      rx_count += (uint32_t)can_hw_read(&frame);
-    }
-    print_status("1s", rate, rx_count);
-
-    if (!switched && HAL_GetTick() >= TEST_SWITCH_MS)
-    {
-      switched = 1;
-      rate     = TEST_SECOND_RATE;
-      if (can_hw_start(bit_timing_find(TEST_SECOND_RATE), CAN_HW_SILENT) != 0)
-      {
-        Error_Handler();
-      }
-      print_status("restart", rate, 0);  /* REC and TEC must read 0 here */
-    }
+    app_loop();
   }
+
 
   /* USER CODE END 3 */
 }
@@ -313,26 +279,7 @@ static void MX_GPIO_Init(void)
 
 /* USER CODE BEGIN 4 */
 
-/* Blocking send of a C string on USART2 (ST-LINK virtual COM port). */
-static void uart_print(const char *text)
-{
-  HAL_UART_Transmit(&huart2, (const uint8_t *)text, (uint16_t)strlen(text), HAL_MAX_DELAY);
-}
 
-/* One line: what happened, rate, frames in the last second, overruns and error state. */
-static void print_status(const char *prefix, uint32_t rate, uint32_t rx_count)
-{
-  static const char *const lec_text[8] = {"none", "stuff", "form", "ack", "bit1", "bit0", "crc", "sw"};
-  can_hw_status_t st;
-  char line[112];
-
-  can_hw_status(&st);
-  snprintf(line, sizeof(line), "%s rate=%lu rx=%lu ovr=%lu REC=%u TEC=%u LEC=%s%s%s\r\n",
-           prefix, (unsigned long)rate, (unsigned long)rx_count,
-           (unsigned long)can_hw_fifo_overruns(), st.rec, st.tec, lec_text[st.lec],
-           st.error_passive ? " error-passive" : "", st.bus_off ? " BUS-OFF" : "");
-  uart_print(line);
-}
 
 
 
