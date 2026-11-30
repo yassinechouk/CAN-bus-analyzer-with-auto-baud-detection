@@ -18,7 +18,7 @@ Out of scope for the first version: transmitting frames, CAN-FD (planned as an e
 | Role | Board | CAN transceiver |
 |---|---|---|
 | Analyzer (device under development) | NUCLEO-L476RG (bxCAN, classic CAN) | SN65HVD230 module A |
-| Traffic generator and reference (second node, also provides the ACK) | Raspberry Pi + CAN HAT (MCP2515, SocketCAN `can0`; exact HAT model to be fixed) | transceiver on the HAT |
+| Traffic generator and reference (second node, also provides the ACK) | Raspberry Pi + Waveshare RS485 CAN HAT (MCP2515 with 12 MHz crystal, SocketCAN `can0`; CAN on screw terminals H and L, A/B is RS485 and unused) | transceiver on the HAT |
 
 The two nodes are required: a lone transmitter gets no ACK and retransmits forever, and the analyzer itself never acknowledges (silent mode).
 
