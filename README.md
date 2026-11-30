@@ -2,7 +2,7 @@
 
 A passive CAN analyzer on an STM32L476RG (NUCLEO-L476RG) that finds the bus bit rate by itself and captures frames with microsecond timestamps. It listens in silent mode while it scans, so it never disturbs the bus, and every frame it cannot keep up with is counted, never lost silently.
 
-**Status:** firmware complete and measured on the bench (project A). Next: an ECU network simulation on the Raspberry Pi (project B) and a live dashboard (project C).
+**Status:** firmware complete and measured on the bench (project A). An ECU network simulation on the Raspberry Pi (project B) and a live dashboard that checks the analyzer against the bus truth (project C) are working: see [docs/DASHBOARD.md](docs/DASHBOARD.md).
 
 ## What it does
 
@@ -61,5 +61,6 @@ Each test file shows its own build command at the top.
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): architecture, bit timing, roadmap
 - [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md): every bench test and its result
+- [docs/DASHBOARD.md](docs/DASHBOARD.md): bench dashboard and ECU network simulation
 - [docs/superpowers/specs/2026-11-30-analyzer-design.md](docs/superpowers/specs/2026-11-30-analyzer-design.md): firmware design
 - [docs/superpowers/plans/2026-11-30-analyzer-firmware.md](docs/superpowers/plans/2026-11-30-analyzer-firmware.md): implementation plan

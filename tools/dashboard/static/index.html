@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CAN Bench Dashboard</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <h1>CAN bench</h1>
+  <div class="pills">
+    <span class="pill" id="pill-serial">Analyzer</span>
+    <span class="pill" id="pill-pi">Pi network</span>
+    <span class="pill neutral" id="pill-mode">mode ?</span>
+  </div>
+</header>
+
+<main>
+  <section class="card wide" id="rate-card">
+    <div class="rate-head">
+      <div>
+        <div class="label">Bus bit rate (set on the Pi)</div>
+        <div class="big" id="pi-rate">-</div>
+      </div>
+      <div class="arrow">&rarr;</div>
+      <div>
+        <div class="label">Analyzer</div>
+        <div class="big" id="an-status">-</div>
+      </div>
+    </div>
+    <div class="buttons" id="rate-buttons"></div>
+  </section>
+
+  <section class="card wide">
+    <h2>Auto-baud scan <span class="hint">slowest first; a rate is rejected at the first error, locked after 3 clean frames</span></h2>
+    <div class="scan" id="scan"></div>
+    <div class="legend"><span class="c-REJECT">REJECT</span><span class="c-QUIET">QUIET</span><span class="c-OK">OK</span><span class="c-LOCKED">LOCKED</span><span class="c-current">testing now</span></div>
+    <ul class="events" id="events"></ul>
+  </section>
+
+  <section class="card wide">
+    <h2>Analyzer vs bus truth <button class="small" id="reset-compare">reset counters</button></h2>
+    <div class="tiles" id="tiles"></div>
+    <h3>Analyzer health <span class="hint">(H line, once per second)</span></h3>
+    <div class="tiles" id="health"></div>
+    <table class="ids">
+      <thead><tr><th>ID</th><th>Message</th><th>On bus</th><th>Seen</th><th>Matched</th><th>Missed (scan)</th><th>Missed (locked)</th><th>Unexpected</th><th>Repeats</th><th>Last on bus</th><th>Last seen</th></tr></thead>
+      <tbody id="ids"></tbody>
+    </table>
+    <h3>Recent losses <span class="hint">(frames on the bus the analyzer did not report while locked, and analyzer frames that never were on the bus)</span></h3>
+    <ul class="events" id="losses"></ul>
+  </section>
+
+  <section class="card">
+    <h2>ECU network <span class="hint" id="phase"></span></h2>
+    <div class="ecus" id="ecus"></div>
+  </section>
+
+  <section class="card">
+    <h2>Driver</h2>
+    <div class="controls">
+      <label class="switch"><input type="checkbox" id="ignition"> Ignition</label>
+      <label class="switch"><input type="checkbox" id="auto"> Automatic drive cycle</label>
+      <label>Throttle <input type="range" id="throttle" min="0" max="100" value="0"><output id="throttle-v">0</output>%</label>
+      <label>Brake <input type="range" id="brake" min="0" max="100" value="0"><output id="brake-v">0</output>%</label>
+      <div class="doors">Doors
+        <label><input type="checkbox" data-door="0"> FL</label><label><input type="checkbox" data-door="1"> FR</label>
+        <label><input type="checkbox" data-door="2"> RL</label><label><input type="checkbox" data-door="3"> RR</label>
+      </div>
+    </div>
+    <h2>Faults and load</h2>
+    <div class="controls">
+      <label class="switch"><input type="checkbox" id="corrupt"> Engine sends an impossible rpm (9000)</label>
+      <label class="switch"><input type="checkbox" id="babble"> Babbling idiot on 0x050</label>
+      <label>Extra load <input type="range" id="load" min="0" max="3000" step="100" value="0"><output id="load-v">0</output> frames/s</label>
+      <div class="hint">Kill an ECU with the switch on its card.</div>
+    </div>
+    <ul class="events" id="pi-log"></ul>
+  </section>
+
+  <section class="card">
+    <h2>On the bus <span class="hint">(Pi, frames really transmitted)</span></h2>
+    <table class="frames"><tbody id="truth"></tbody></table>
+  </section>
+  <section class="card">
+    <h2>Seen by the analyzer <span class="hint">(time in ms since analyzer start)</span></h2>
+    <table class="frames"><tbody id="seen"></tbody></table>
+  </section>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>

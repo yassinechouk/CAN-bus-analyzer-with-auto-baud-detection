@@ -1,0 +1,123 @@
+"""Parser for the analyzer's text lines (README "Output protocol") and a tracker of its state."""
+import re
+
+RATES = (10000, 20000, 50000, 100000, 125000, 250000, 500000, 800000, 1000000)
+
+_HEX = re.compile(r"^[0-9A-F]*$")
+_INT = re.compile(r"^[0-9]+$")
+
+
+def _int(s):
+    if not _INT.match(s):
+        raise ValueError(s)
+    return int(s)
+
+
+def parse(line):
+    """Return one event dict for a valid line, or None (malformed lines are never guessed)."""
+    p = line.strip().split(" ")
+    try:
+        k = p[0]
+        if k == "F" and len(p) == 5:
+            ident, dlc, data = p[2], _int(p[3]), p[4]
+            if len(ident) not in (3, 8) or not _HEX.match(ident) or dlc > 8:
+                return None
+            rtr = data == "R"
+            if rtr or data == "-":
+                if data == "-" and dlc != 0:
+                    return None
+                data = ""
+            elif not _HEX.match(data) or len(data) != 2 * dlc:
+                return None
+            return {"k": "F", "t_us": _int(p[1]), "id": int(ident, 16), "ext": len(ident) == 8,
+                    "dlc": dlc, "rtr": rtr, "data": data}
+        if k == "S" and len(p) == 5 and p[2] in ("REJECT", "QUIET", "OK"):
+            return {"k": "S", "rate": _int(p[1]), "result": p[2], "ms": _int(p[3]), "detail": p[4]}
+        if k == "L" and len(p) == 3:
+            return {"k": "L", "rate": _int(p[1]), "scan_ms": _int(p[2])}
+        if k == "U" and len(p) == 3:
+            return {"k": "U", "reason": p[1], "errors": _int(p[2])}
+        if k in ("N", "X") and len(p) == 1:
+            return {"k": k}
+        if k == "H" and len(p) == 7:
+            names = ("rx_total", "fifo_ovr", "ring_drop", "link_drop", "rec", "tec")
+            return dict({"k": "H"}, **{n: _int(v) for n, v in zip(names, p[1:])})
+        if k == "B" and len(p) == 3:
+            return {"k": "B", "version": p[1], "mode": p[2]}
+    except ValueError:
+        return None
+    return None
+
+
+def _rate_text(rate):
+    return f"{rate / 1000:g}k" if rate < 1000000 else f"{rate / 1000000:g}M"
+
+
+class AnalyzerState:
+    """What the analyzer is doing, rebuilt from its lines."""
+
+    def __init__(self):
+        self.mode = None
+        self.version = None
+        self.state = "waiting"
+        self.locked_rate = None
+        self.lock_ms = None
+        self.current = None
+        self.health = None
+        self.frames = 0
+        self.events = []
+        self._clear_cells()
+
+    def _clear_cells(self):
+        self.cells = {r: {"result": None, "ms": None, "detail": None} for r in RATES}
+
+    def _event(self, t, text):
+        self.events.append([t, text])
+        del self.events[:-100]
+
+    def apply(self, ev, t):
+        if ev is None:
+            return
+        k = ev["k"]
+        if k == "F":
+            self.frames += 1
+        elif k == "H":
+            self.health = {n: v for n, v in ev.items() if n != "k"}
+        elif k == "B":
+            self.mode, self.version = ev["mode"], ev["version"]
+            self._clear_cells()
+            self.state, self.current, self.locked_rate = "scanning", RATES[0], None
+            self._event(t, f"analyzer started, firmware {ev['version']}, {ev['mode']} mode")
+        elif k == "S":
+            if ev["rate"] == RATES[0]:
+                self._clear_cells()  # a new scan cycle
+            if ev["rate"] in self.cells:
+                self.cells[ev["rate"]] = {"result": ev["result"], "ms": ev["ms"], "detail": ev["detail"]}
+            if self.state != "locked":
+                self.state = "scanning"
+            i = RATES.index(ev["rate"]) if ev["rate"] in RATES else len(RATES)
+            self.current = RATES[i + 1] if i + 1 < len(RATES) else None
+        elif k == "L":
+            self.state, self.locked_rate, self.lock_ms, self.current = "locked", ev["rate"], ev["scan_ms"], None
+            self._event(t, f"locked at {_rate_text(ev['rate'])} after {ev['scan_ms']} ms")
+        elif k == "U":
+            text = f"lock lost ({ev['reason']}"
+            text += f", {ev['errors']} error frame(s))" if ev["errors"] else ")"
+            self._event(t, text)
+            self._clear_cells()
+            self.state, self.locked_rate, self.current = "scanning", None, RATES[0]
+        elif k == "N":
+            self.state, self.current = "no_traffic", None
+            self._event(t, "no traffic on the bus")
+        elif k == "X":
+            self.state, self.current = "unknown_rate", None
+            self._event(t, "traffic at an unknown rate")
+
+    def locked(self):
+        return self.state == "locked"
+
+    def snapshot(self):
+        return {"state": self.state, "mode": self.mode, "version": self.version, "current": self.current,
+                "locked_rate": self.locked_rate, "lock_ms": self.lock_ms, "health": self.health,
+                "frames": self.frames, "events": self.events[-40:],
+                "cells": {str(r): c for r, c in self.cells.items()}}

@@ -243,6 +243,16 @@ An independent review of the whole firmware found two issues, both reproduced by
 - Host tests: 482 checks, 0 failures. Bench regression (real-bus mode, same sequence as C8): `L 125000 875`, `L 250000 1502`, `L 500000 2501`, `L 1000000 3001`, `N` with the bus off, `X` at 83.3k, 0 malformed lines.
 - A sparse bus cannot be produced on this bench: the Pi alone repeats an unacknowledged frame without pause, so the heartbeat case rests on the host test.
 
+## D1: dashboard and ECU network against the analyzer (2026-11-30) - pass
+
+Analyzer in bench ACK mode; Pi running `tools/pi/ecusim`; PC running `tools/dashboard/server.py`. Bus truth = SocketCAN echo of each frame the Pi really transmitted (checked first: analyzer not acknowledging, 12 frames queued, 0 echoed; acknowledging, 12 queued, 12 echoed).
+
+- Normal driving at 500k (about 160 frames/s): every frame on the bus matched an analyzer frame.
+- 10 live rate changes 500k/250k: 6363 frames on the bus, 6363 matched, 0 missed, 0 unexpected; each change costs one error frame and a re-scan (250k in 1.5 s, 500k in 2.0-2.5 s). Also 83.3k gives "unknown rate", 1M locks in 2.6 s.
+- Extra load 2000 frames/s: 2037 frames/s on the bus, 2036 frames/s seen. Babbling idiot: the bus saturates at about 2100 frames/s (the Pi's limit, as in C9); the engine and brake frames are starved and the cluster lights both lamps.
+- Whole session: 23188 frames on the bus, 23188 matched; analyzer health `0 0 0 0 0` (no overrun, no drop).
+- Found and fixed on the way, each with evidence from a trace of both streams: (1) a frame on the wire when the Pi takes can0 down reaches the analyzer but its echo is lost: the simulator now drains its queue before a rate change (unexpected frames went from 6 in 28 changes to 0 in 22); (2) resetting the counters dropped the analyzer copy of frames whose Pi copy was a few ms behind, which showed as "missed": the reset now keeps frames in flight (test `test_reset_keeps_frames_in_flight`).
+
 ## Pending
 
-- Project A complete. Next: project B (ECU network simulation on the Pi), project C (dashboard).
+- Hardware CAN-FD analyzer (STM32G4) and a KiCad board (ARCHITECTURE.md roadmap step 8).

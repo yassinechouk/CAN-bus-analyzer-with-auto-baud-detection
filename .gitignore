@@ -8,3 +8,7 @@ Release/
 *.su
 *.cyclo
 *.launch
+
+# Python
+__pycache__/
+.venv/
