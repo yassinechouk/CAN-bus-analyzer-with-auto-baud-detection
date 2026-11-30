@@ -1,6 +1,6 @@
 # Architecture: standalone CAN bus analyzer with auto-baud detection
 
-Status: design document. Everything below is the plan; items are marked **planned** until implemented and measured.
+Status: implemented and measured on the bench (see MEASUREMENTS.md, C1 to C9). Items still marked **planned** are extensions.
 
 ## 1. Goal
 
@@ -74,7 +74,7 @@ Design rules:
 - Interrupt handlers do the minimum (read, timestamp, enqueue). All formatting happens in the main loop.
 - Anything that can lose data increments a counter, so loss is measurable instead of silent.
 
-## 5. Auto-baud detection
+## 5. Auto-baud (done) detection
 
 Method: **scan in silent (listen-only) mode**. In this mode the controller never drives the bus (no ACK, no error frames) but its error flags still update, so wrong bit rates can be tried safely. This follows the approach described in Koppe (2003), see references.
 
@@ -138,12 +138,12 @@ Optional refinement (**planned**): measure the shortest dominant pulse with a ti
 ## 8. Roadmap
 
 1. CAN fundamentals (done)
-2. Bench wiring and bus check (second node changed to Raspberry Pi + CAN HAT)
-3. Receive at a known bit rate (loopback first, then bus, then silent mode): loopback and bus done (see MEASUREMENTS.md), silent mode next
-4. Bit-timing calculation and verification
-5. Auto-baud
-6. Reliable capture (no loss under load)
-7. PC interface
+2. Bench wiring and bus check, second node Raspberry Pi 5 + CAN HAT (done)
+3. Receive at a known bit rate (loopback, bus, silent mode) (done)
+4. Bit-timing calculation and verification (done)
+5. Auto-baud (done)
+6. Reliable capture: no loss at the Pi's maximum rate, every loss counted (done)
+7. PC interface: text protocol at 2 Mbaud (done; dashboard is project C)
 8. Extension: STM32G4 with CAN-FD (two bit rates) and a KiCad board
 
 ## 9. Planned repository layout

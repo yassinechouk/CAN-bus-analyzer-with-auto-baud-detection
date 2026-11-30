@@ -225,6 +225,15 @@ No frame lost at about 950 frames/s (the blocking 115200-baud output of C6 lost 
 - 28157 `F` lines, 54 `H` lines, 0 malformed lines.
 - Losses visible: at 1 Mbit/s the unacknowledged Pi repeats its frame about 7000 times per second, more than the 2 Mbaud link carries (about 3800 lines/s). Last health line: `H 60155 0 15815 32008 0 0`: 60155 frames captured, **0 FIFO overruns** (the RX interrupt keeps up at 1 Mbit/s), 15815 frames dropped in the ring buffer and 32008 lines dropped by the link, all counted.
 
+## C9: validation run B, bench ACK mode under load (2026-11-30) - pass
+
+Firmware built with `APP_BENCH_ACK 1` (the repo keeps 0), 2 Mbaud. Pi: one held frame at 500k, then `cangen -g 0 -i` (as fast as the Pi can send, 8-byte frames, ID 1A0) for 10 s, then 5 s of traffic (ID 2F0, every 5 ms) at 250k, 500k, 250k.
+
+- Maximum load at 500 kbit/s: the Pi sent **20080 frames** in 10 s (counter of `ip -statistics`); the analyzer printed **20080** `F ... 1A0 8 ...` lines. Health counters stayed `0 0 0 0 0` (no FIFO overrun, no ring drop, no link drop, REC and TEC 0). Smallest gap between two frames: 438 us, about 2000 frames/s, so roughly half the bus capacity: the limit is the Pi's MCP2515 over SPI, not the analyzer.
+- Rate changes: each change costs **one error frame** (`U errors 1`), then the scan locks again: `L 250000 1502`, `L 500000 2501`, `L 250000 1503`. Frames sent during the re-scan are not printed (the expected cost of bench ACK mode).
+- End of run: Pi down, `U silence 0`, then the scan cycles with QUIET at every rate.
+- 22090 lines, 0 malformed.
+
 ## Pending
 
-- Auto-baud: bit_timing table, state machine (tested on the PC first), then on the bench at each candidate rate.
+- Project A complete. Next: project B (ECU network simulation on the Pi), project C (dashboard).
