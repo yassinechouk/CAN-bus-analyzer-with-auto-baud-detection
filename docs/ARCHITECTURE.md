@@ -78,16 +78,28 @@ Design rules:
 
 Method: **scan in silent (listen-only) mode**. In this mode the controller never drives the bus (no ACK, no error frames) but its error flags still update, so wrong bit rates can be tried safely. This follows the approach described in Koppe (2003), see references.
 
-Bit timing: 16 time quanta per bit, BS1 = 13, BS2 = 2, sample point 87.5 %, and only the prescaler changes between candidates. With a 80 MHz CAN clock (to be verified in CubeMX):
+Bit timing (implemented in `Core/Src/bit_timing.c`): 80 MHz CAN clock (APB1, confirmed in CubeMX). Wherever the prescaler comes out as a whole number, 16 time quanta per bit, BS1 = 13, BS2 = 2, SJW = 1, sample point 87.5 %, and only the prescaler changes. 800 kbit/s cannot use 16 quanta (80 MHz / (800k x 16) = 6.25), so it uses 10 quanta (BS1 = 7, BS2 = 2, sample point 80 %, as CANopen recommends for that rate). The table is sorted from the slowest to the fastest rate, which is the auto-baud scan order.
 
-| Bit rate | Prescaler |
-|---|---|
-| 1 Mbit/s | 5 |
-| 500 kbit/s | 10 |
-| 250 kbit/s | 20 |
-| 125 kbit/s | 40 |
+| Bit rate | Prescaler | Quanta per bit | BS1 | BS2 | Sample point |
+|---|---|---|---|---|---|
+| 10 kbit/s | 500 | 16 | 13 | 2 | 87.5 % |
+| 20 kbit/s | 250 | 16 | 13 | 2 | 87.5 % |
+| 50 kbit/s | 100 | 16 | 13 | 2 | 87.5 % |
+| 100 kbit/s | 50 | 16 | 13 | 2 | 87.5 % |
+| 125 kbit/s | 40 | 16 | 13 | 2 | 87.5 % |
+| 250 kbit/s | 20 | 16 | 13 | 2 | 87.5 % |
+| 500 kbit/s | 10 | 16 | 13 | 2 | 87.5 % |
+| 800 kbit/s | 10 | 10 | 7 | 2 | 80 % |
+| 1 Mbit/s | 5 | 16 | 13 | 2 | 87.5 % |
 
-(CANopen defines 8 quanta at 75 % for 1 Mbit/s; the uniform 16-quanta table is a deliberate simplification for the bench. More rates, such as 800, 100, 50, 20 and 10 kbit/s, can be added to the table.)
+(CANopen defines 8 quanta at 75 % for 1 Mbit/s; the uniform 16-quanta choice is a deliberate simplification for the bench. 33.3 and 83.3 kbit/s are left out on purpose, to test the "rate not in the table" case.)
+
+The table is checked by host unit tests (`tests/test_bit_timing.c`: exact rate from the clock, sample point 75 to 90 %, bxCAN register limits and SJW <= BS2, sorted without duplicates, lookups, known bench values). Build and run them with any host gcc, from the repo root:
+
+```
+gcc -std=c11 -Wall -Wextra -Werror -ICore/Inc tests/test_bit_timing.c Core/Src/bit_timing.c -o test_bit_timing
+./test_bit_timing
+```
 
 State machine:
 
