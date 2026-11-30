@@ -144,6 +144,31 @@ Firmware: `app` + `autobaud` + `can_hw`, `APP_BENCH_ACK 0` (always silent), UART
 - 1 Mbit/s works on the bench with the HSI-based 80 MHz clock (room temperature).
 - 7765 `F` lines were printed during the 62 s run at 115200 baud; with the blocking UART many more frames were lost as FIFO overruns. The link speed and capture are plan Tasks 6 and 7.
 
+## C5: bench ACK mode (2026-11-30) - pass
+
+Firmware with `APP_BENCH_ACK 1`. Pi: `cangen can0 -g 10 -i -I 0C0 -L 8` (random data, `-i` keeps going while nobody acknowledges), 7 s per rate, alternating 500k and 250k, 5 rates.
+
+```
+B 1.0 BENCH_ACK
+S 500000 OK 9 3
+L 500000 2270
+U errors 1          (Pi switched to 250k)
+S 250000 OK 9 3
+L 250000 1514
+U errors 1          (Pi switched to 500k)
+L 500000 2014
+U errors 1
+L 250000 1514
+U errors 1
+L 500000 1517
+U silence 0         (Pi stopped)
+```
+
+- The simulated network flows after the lock: 2713 `F` lines with 2698 different data payloads (cangen random data), instead of one frame repeated as in real-bus mode.
+- Pi after 7 s at each rate: state ERROR-ACTIVE, tx_packets 559 then 1117, tx_errors stays at 26 (the unacknowledged attempts before the first lock).
+- Cost of a rate change: 1 error frame each time, measured on 4 changes. The design limit was 2, so the CAN error (SCE) interrupt is not needed.
+- `APP_BENCH_ACK` stays 0 in the repository (design section 4: a board flashed for a real bus must never drive it); set it to 1 for the Pi bench.
+
 ## Pending
 
 - Auto-baud: bit_timing table, state machine (tested on the PC first), then on the bench at each candidate rate.
