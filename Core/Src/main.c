@@ -35,9 +35,10 @@
 #define TX_ID         0x123U  /* standard 11-bit identifier of our test frame */
 #define TX_PERIOD_MS  1000U   /* one frame per second */
 #define RX_TIMEOUT_MS 100U    /* a looped-back frame arrives in microseconds; 100 ms means "lost" */
-/* Test mode: CAN_MODE_LOOPBACK (B1, internal only) or CAN_MODE_NORMAL (B2, real transceiver).
+/* Test mode: CAN_MODE_LOOPBACK (B1, internal only), CAN_MODE_NORMAL (B2, real transceiver)
+ * or CAN_MODE_SILENT (B3, listen only, never drives the bus).
  * Chosen here, not in the .ioc, so CubeMX regeneration cannot change it. */
-#define CAN_TEST_MODE CAN_MODE_NORMAL
+#define CAN_TEST_MODE CAN_MODE_SILENT
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -56,6 +57,7 @@ static CAN_RxHeaderTypeDef rx_header;
 static uint8_t  tx_data[8] = {0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x00, 0x00, 0x00}; /* last byte = counter */
 static uint8_t  rx_data[8];
 static uint32_t tx_mailbox;  /* filled by HAL: which of the 3 TX mailboxes took the frame */
+static uint32_t fifo_overruns; /* frames lost because FIFO0 (3 frames deep) was full: loss must be visible */
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -67,6 +69,7 @@ static void MX_USART2_UART_Init(void);
 static void uart_print(const char *text);
 static void can_filter_accept_all(void);
 static void can_print_status(void);
+static void uart_print_frame(const char *prefix);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -118,8 +121,18 @@ int main(void)
     }
   }
 
-  uart_print(CAN_TEST_MODE == CAN_MODE_LOOPBACK ? "\r\nCAN loopback test, 500 kbit/s\r\n"
-                                                : "\r\nCAN normal-mode wiring test, 500 kbit/s\r\n");
+  if (CAN_TEST_MODE == CAN_MODE_LOOPBACK)
+  {
+    uart_print("\r\nCAN loopback test, 500 kbit/s\r\n");
+  }
+  else if (CAN_TEST_MODE == CAN_MODE_SILENT)
+  {
+    uart_print("\r\nCAN silent-mode listen test, 500 kbit/s\r\n");
+  }
+  else
+  {
+    uart_print("\r\nCAN normal-mode wiring test, 500 kbit/s\r\n");
+  }
 
   /* Filter first, then start: frames received before a filter exists would be lost. */
   can_filter_accept_all();
@@ -146,6 +159,38 @@ int main(void)
     char line[96];
     uint32_t t_start = HAL_GetTick();
 
+    if (CAN_TEST_MODE == CAN_MODE_SILENT)
+    {
+      /* Listen only: drain FIFO0 as fast as possible for one second, then print a summary.
+       * Printing every frame is impossible: a node retransmitting without ACK sends
+       * thousands of frames/s, while the UART at 115200 baud carries about 200 lines/s. */
+      uint32_t rx_count = 0;
+
+      while ((HAL_GetTick() - t_start) < TX_PERIOD_MS)
+      {
+        while (HAL_CAN_GetRxFifoFillLevel(&hcan1, CAN_RX_FIFO0) > 0U &&
+               HAL_CAN_GetRxMessage(&hcan1, CAN_RX_FIFO0, &rx_header, rx_data) == HAL_OK)
+        {
+          rx_count++;
+        }
+        if (__HAL_CAN_GET_FLAG(&hcan1, CAN_FLAG_FOV0))
+        {
+          fifo_overruns++;  /* counts overrun events, not exact lost frames */
+          __HAL_CAN_CLEAR_FLAG(&hcan1, CAN_FLAG_FOV0);
+        }
+      }
+
+      snprintf(line, sizeof(line), "rx=%lu frames/s  fifo_overruns=%lu\r\n",
+               (unsigned long)rx_count, (unsigned long)fifo_overruns);
+      uart_print(line);
+      if (rx_count > 0U)
+      {
+        uart_print_frame("  last ");  /* rx_header/rx_data still hold the last frame read */
+      }
+      can_print_status();
+      continue;  /* silent mode never transmits, skip the TX test below */
+    }
+
     if (HAL_CAN_AddTxMessage(&hcan1, &tx_header, tx_data, &tx_mailbox) != HAL_OK)
     {
       snprintf(line, sizeof(line), "TX error (ErrorCode=0x%08lX)\r\n", (unsigned long)hcan1.ErrorCode);
@@ -162,14 +207,7 @@ int main(void)
       if (HAL_CAN_GetRxFifoFillLevel(&hcan1, CAN_RX_FIFO0) > 0U &&
           HAL_CAN_GetRxMessage(&hcan1, CAN_RX_FIFO0, &rx_header, rx_data) == HAL_OK)
       {
-        int n = snprintf(line, sizeof(line), "RX id=0x%03lX dlc=%lu data=",
-                         (unsigned long)rx_header.StdId, (unsigned long)rx_header.DLC);
-        for (uint32_t i = 0; i < rx_header.DLC && i < 8U; i++)
-        {
-          n += snprintf(line + n, sizeof(line) - (size_t)n, "%02X ", rx_data[i]);
-        }
-        snprintf(line + n, sizeof(line) - (size_t)n, "\r\n");
-        uart_print(line);
+        uart_print_frame("");
       }
       else
       {
@@ -356,6 +394,21 @@ static void MX_GPIO_Init(void)
 static void uart_print(const char *text)
 {
   HAL_UART_Transmit(&huart2, (const uint8_t *)text, (uint16_t)strlen(text), HAL_MAX_DELAY);
+}
+
+/* Print the frame held in rx_header/rx_data as "RX id=0x123 dlc=8 data=DE AD ...". */
+static void uart_print_frame(const char *prefix)
+{
+  char line[96];
+  int n = snprintf(line, sizeof(line), "%sRX id=0x%03lX dlc=%lu data=", prefix,
+                   (unsigned long)rx_header.StdId, (unsigned long)rx_header.DLC);
+
+  for (uint32_t i = 0; i < rx_header.DLC && i < 8U; i++)
+  {
+    n += snprintf(line + n, sizeof(line) - (size_t)n, "%02X ", rx_data[i]);
+  }
+  snprintf(line + n, sizeof(line) - (size_t)n, "\r\n");
+  uart_print(line);
 }
 
 /* Print the bxCAN error state read straight from the ESR register.

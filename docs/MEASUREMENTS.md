@@ -64,6 +64,31 @@ Meaning: the 500 kbit/s bit timing is correct on the wire. Two different control
 
 Lesson: a transmitting node without bus-off recovery goes silent for good after a disturbance. The analyzer itself only listens (silent mode) so it cannot go bus-off, but test firmware that transmits should enable `AutoBusOff` or re-init on bus-off.
 
+## B3: silent mode, Pi transmits, Nucleo only listens (2026-11-30) - pass
+
+`CAN_TEST_MODE = CAN_MODE_SILENT`. The Nucleo never transmits and drives no bit on the bus (no ACK, no error flag). It drains RX FIFO0 as fast as possible and prints a summary once per second (a UART at 115200 baud cannot print thousands of frames per second).
+
+Pi: `can0` up at 500 kbit/s, quiet for 3 s, then a single `cansend can0 321#CAFE000000000001`, then `can0` down after 3 s. The MCP2515 driver does not support `one-shot`, so the Pi retransmits the unacknowledged frame until `can0` is brought down.
+
+```
+rx=0 frames/s  fifo_overruns=0            (Pi quiet)
+rx=3054 frames/s  fifo_overruns=0         (frame sent mid-second)
+  last RX id=0x321 dlc=8 data=CA FE 00 00 00 00 00 01
+rx=3703 frames/s  fifo_overruns=0
+rx=3702 frames/s  fifo_overruns=0
+rx=615 frames/s  fifo_overruns=0          (can0 down mid-second)
+rx=0 frames/s  fifo_overruns=0
+  TEC=0 REC=0 LEC=none (all along)
+```
+Pi after 3 s: `ERROR-PASSIVE`, error-warn 1, error-pass 1.
+
+Meaning:
+- The Nucleo receives real traffic while never acknowledging: the Pi gets no ACK (in B2b it did). The analyzer can be attached to a bus without disturbing it.
+- One frame was repeated about 11 000 times: a lone transmitter without ACK retransmits forever, so real use needs at least one other receiver on the bus.
+- About 3700 attempts/s = 270 us = about 135 bit times per attempt at 2 us/bit: an 8-byte frame with stuffing, the passive error flag and delimiter, intermission, and the 8-bit suspend-transmission pause of an error-passive transmitter.
+- The few receive errors expected during the Pi's first, error-active attempts are not visible: REC decreases by 1 for each valid frame and was back to 0 within the first second.
+- No FIFO overrun with polling at 3700 frames/s (full load at 500 kbit/s is about 4500 frames/s).
+
 ## Pending
 
-- B3: silent mode. The Pi sends with `cangen`, the Nucleo only listens (no ACK, never drives the bus) and prints what it receives.
+- Wrong bit rate in silent mode (Nucleo at 250 kbit/s, Pi at 500 kbit/s): expected no frames and receive errors on the Nucleo, nothing noticed by the Pi. This is the signal auto-baud uses.
