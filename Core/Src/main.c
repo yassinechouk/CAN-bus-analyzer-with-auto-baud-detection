@@ -23,6 +23,9 @@
 /* USER CODE BEGIN Includes */
 #include <stdio.h>   /* snprintf, to build text lines */
 #include <string.h>  /* strlen, to know how many bytes to send */
+#include "bit_timing.h"
+#include "can_hw.h"
+
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -32,16 +35,13 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-#define TX_ID         0x123U  /* standard 11-bit identifier of our test frame */
-#define TX_PERIOD_MS  1000U   /* one frame per second */
-#define RX_TIMEOUT_MS 100U    /* a looped-back frame arrives in microseconds; 100 ms means "lost" */
-/* Test mode: CAN_MODE_LOOPBACK (B1, internal only), CAN_MODE_NORMAL (B2, real transceiver)
- * or CAN_MODE_SILENT (B3, listen only, never drives the bus).
- * Chosen here, not in the .ioc, so CubeMX regeneration cannot change it. */
-#define CAN_TEST_MODE CAN_MODE_SILENT
-/* Bit rate = 80 MHz / (prescaler * 16 TQ): 5 = 1 Mbit/s, 10 = 500k, 20 = 250k, 40 = 125k.
- * Only the prescaler changes between rates, as in the auto-baud table of ARCHITECTURE.md. */
-#define CAN_TEST_PRESCALER 10U
+/* Task 1 bench test of can_hw: listen at TEST_FIRST_RATE, then restart at TEST_SECOND_RATE
+ * after TEST_SWITCH_MS. With the Pi flooding at 500 kbit/s, REC rises at 250k and must read 0
+ * right after the restart (a re-init must clear the error counters, lesson of B3b). */
+#define TEST_FIRST_RATE  250000U
+#define TEST_SECOND_RATE 500000U
+#define TEST_SWITCH_MS   8000U
+
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -55,12 +55,7 @@ CAN_HandleTypeDef hcan1;
 UART_HandleTypeDef huart2;
 
 /* USER CODE BEGIN PV */
-static CAN_TxHeaderTypeDef tx_header;
-static CAN_RxHeaderTypeDef rx_header;
-static uint8_t  tx_data[8] = {0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x00, 0x00, 0x00}; /* last byte = counter */
-static uint8_t  rx_data[8];
-static uint32_t tx_mailbox;  /* filled by HAL: which of the 3 TX mailboxes took the frame */
-static uint32_t fifo_overruns; /* frames lost because FIFO0 (3 frames deep) was full: loss must be visible */
+
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -70,9 +65,8 @@ static void MX_CAN1_Init(void);
 static void MX_USART2_UART_Init(void);
 /* USER CODE BEGIN PFP */
 static void uart_print(const char *text);
-static void can_filter_accept_all(void);
-static void can_print_status(void);
-static void uart_print_frame(const char *prefix);
+static void print_status(const char *prefix, uint32_t rate, uint32_t rx_count);
+
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -112,43 +106,16 @@ int main(void)
   MX_CAN1_Init();
   MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
-  /* The generated init uses Loopback. Re-init with the mode chosen in CAN_TEST_MODE;
-   * DeInit/Init is the supported way to change the mode of an initialized bxCAN. */
-  if (hcan1.Init.Mode != CAN_TEST_MODE || hcan1.Init.Prescaler != CAN_TEST_PRESCALER)
-  {
-    HAL_CAN_DeInit(&hcan1);
-    hcan1.Init.Mode      = CAN_TEST_MODE;
-    hcan1.Init.Prescaler = CAN_TEST_PRESCALER;
-    if (HAL_CAN_Init(&hcan1) != HAL_OK)
-    {
-      Error_Handler();
-    }
-  }
-
-  {
-    /* Compute the rate from the real CAN clock (APB1) so the banner cannot lie. 16 TQ = 1 + BS1 13 + BS2 2. */
-    char banner[64];
-    const char *mode_name = (CAN_TEST_MODE == CAN_MODE_LOOPBACK) ? "loopback test"
-                          : (CAN_TEST_MODE == CAN_MODE_SILENT)   ? "silent-mode listen test"
-                                                                 : "normal-mode wiring test";
-    snprintf(banner, sizeof(banner), "\r\nCAN %s, %lu kbit/s\r\n", mode_name,
-             (unsigned long)(HAL_RCC_GetPCLK1Freq() / (hcan1.Init.Prescaler * 16U) / 1000U));
-    uart_print(banner);
-  }
-
-  /* Filter first, then start: frames received before a filter exists would be lost. */
-  can_filter_accept_all();
-  if (HAL_CAN_Start(&hcan1) != HAL_OK)  /* leaves init mode, joins the bus (here: internal loop) */
+  uart_print("\r\ncan_hw bench test (Task 1)\r\n");
+  if (can_hw_start(bit_timing_find(TEST_FIRST_RATE), CAN_HW_SILENT) != 0)
   {
     Error_Handler();
   }
+  print_status("start", TEST_FIRST_RATE, 0);
 
-  /* The header never changes, only the data counter does, so fill it once. */
-  tx_header.StdId              = TX_ID;
-  tx_header.IDE                = CAN_ID_STD;
-  tx_header.RTR                = CAN_RTR_DATA;
-  tx_header.DLC                = 8;
-  tx_header.TransmitGlobalTime = DISABLE;
+  uint32_t rate     = TEST_FIRST_RATE;
+  uint32_t switched = 0;
+
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -158,74 +125,29 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-    char line[96];
-    uint32_t t_start = HAL_GetTick();
+    /* Drain the FIFO for one second, then print one summary line. */
+    uint32_t t_start  = HAL_GetTick();
+    uint32_t rx_count = 0;
+    can_frame_t frame;
 
-    if (CAN_TEST_MODE == CAN_MODE_SILENT)
+    while ((HAL_GetTick() - t_start) < 1000U)
     {
-      /* Listen only: drain FIFO0 as fast as possible for one second, then print a summary.
-       * Printing every frame is impossible: a node retransmitting without ACK sends
-       * thousands of frames/s, while the UART at 115200 baud carries about 200 lines/s. */
-      uint32_t rx_count = 0;
-
-      while ((HAL_GetTick() - t_start) < TX_PERIOD_MS)
-      {
-        while (HAL_CAN_GetRxFifoFillLevel(&hcan1, CAN_RX_FIFO0) > 0U &&
-               HAL_CAN_GetRxMessage(&hcan1, CAN_RX_FIFO0, &rx_header, rx_data) == HAL_OK)
-        {
-          rx_count++;
-        }
-        if (__HAL_CAN_GET_FLAG(&hcan1, CAN_FLAG_FOV0))
-        {
-          fifo_overruns++;  /* counts overrun events, not exact lost frames */
-          __HAL_CAN_CLEAR_FLAG(&hcan1, CAN_FLAG_FOV0);
-        }
-      }
-
-      snprintf(line, sizeof(line), "rx=%lu frames/s  fifo_overruns=%lu\r\n",
-               (unsigned long)rx_count, (unsigned long)fifo_overruns);
-      uart_print(line);
-      if (rx_count > 0U)
-      {
-        uart_print_frame("  last ");  /* rx_header/rx_data still hold the last frame read */
-      }
-      can_print_status();
-      continue;  /* silent mode never transmits, skip the TX test below */
+      rx_count += (uint32_t)can_hw_read(&frame);
     }
+    print_status("1s", rate, rx_count);
 
-    if (HAL_CAN_AddTxMessage(&hcan1, &tx_header, tx_data, &tx_mailbox) != HAL_OK)
+    if (!switched && HAL_GetTick() >= TEST_SWITCH_MS)
     {
-      snprintf(line, sizeof(line), "TX error (ErrorCode=0x%08lX)\r\n", (unsigned long)hcan1.ErrorCode);
-      uart_print(line);
-    }
-    else
-    {
-      /* Poll the FIFO instead of using an interrupt: simplest thing that can work for B1. */
-      while (HAL_CAN_GetRxFifoFillLevel(&hcan1, CAN_RX_FIFO0) == 0U &&
-             (HAL_GetTick() - t_start) < RX_TIMEOUT_MS)
+      switched = 1;
+      rate     = TEST_SECOND_RATE;
+      if (can_hw_start(bit_timing_find(TEST_SECOND_RATE), CAN_HW_SILENT) != 0)
       {
+        Error_Handler();
       }
-
-      if (HAL_CAN_GetRxFifoFillLevel(&hcan1, CAN_RX_FIFO0) > 0U &&
-          HAL_CAN_GetRxMessage(&hcan1, CAN_RX_FIFO0, &rx_header, rx_data) == HAL_OK)
-      {
-        uart_print_frame("");
-      }
-      else
-      {
-        uart_print("RX timeout (no frame received)\r\n");
-      }
-    }
-
-    can_print_status();  /* the error counters show whether the wiring works, see can_print_status() */
-
-    tx_data[7]++;  /* next frame carries the next counter value */
-
-    /* Wait out the rest of the second so the period stays 1 s whatever the RX wait took. */
-    while ((HAL_GetTick() - t_start) < TX_PERIOD_MS)
-    {
+      print_status("restart", rate, 0);  /* REC and TEC must read 0 here */
     }
   }
+
   /* USER CODE END 3 */
 }
 
@@ -391,69 +313,28 @@ static void MX_GPIO_Init(void)
 
 /* USER CODE BEGIN 4 */
 
-/* Blocking send of a C string on USART2 (ST-LINK virtual COM port).
- * Polling is fine for now; an interrupt/ring buffer comes in a later step. */
+/* Blocking send of a C string on USART2 (ST-LINK virtual COM port). */
 static void uart_print(const char *text)
 {
   HAL_UART_Transmit(&huart2, (const uint8_t *)text, (uint16_t)strlen(text), HAL_MAX_DELAY);
 }
 
-/* Print the frame held in rx_header/rx_data as "RX id=0x123 dlc=8 data=DE AD ...". */
-static void uart_print_frame(const char *prefix)
+/* One line: what happened, rate, frames in the last second, overruns and error state. */
+static void print_status(const char *prefix, uint32_t rate, uint32_t rx_count)
 {
-  char line[96];
-  int n = snprintf(line, sizeof(line), "%sRX id=0x%03lX dlc=%lu data=", prefix,
-                   (unsigned long)rx_header.StdId, (unsigned long)rx_header.DLC);
+  static const char *const lec_text[8] = {"none", "stuff", "form", "ack", "bit1", "bit0", "crc", "sw"};
+  can_hw_status_t st;
+  char line[112];
 
-  for (uint32_t i = 0; i < rx_header.DLC && i < 8U; i++)
-  {
-    n += snprintf(line + n, sizeof(line) - (size_t)n, "%02X ", rx_data[i]);
-  }
-  snprintf(line + n, sizeof(line) - (size_t)n, "\r\n");
+  can_hw_status(&st);
+  snprintf(line, sizeof(line), "%s rate=%lu rx=%lu ovr=%lu REC=%u TEC=%u LEC=%s%s%s\r\n",
+           prefix, (unsigned long)rate, (unsigned long)rx_count,
+           (unsigned long)can_hw_fifo_overruns(), st.rec, st.tec, lec_text[st.lec],
+           st.error_passive ? " error-passive" : "", st.bus_off ? " BUS-OFF" : "");
   uart_print(line);
 }
 
-/* Print the bxCAN error state read straight from the ESR register.
- * LEC = last error code. With a lone node and a correct wiring, the expected value is "ACK":
- * our bits went out through the transceiver and came back on RX unchanged (no bit error),
- * and only the acknowledge from a second node is missing.
- * "bit0"/"bit1" mean the bus level read back differs from what we sent: check TX/RX/power wiring. */
-static void can_print_status(void)
-{
-  static const char *const lec_text[8] = {"none", "stuff", "form", "ACK", "bit1", "bit0", "CRC", "sw"};
-  uint32_t esr = hcan1.Instance->ESR;
-  char line[80];
 
-  snprintf(line, sizeof(line), "  TEC=%lu REC=%lu LEC=%s%s%s\r\n",
-           (unsigned long)((esr & CAN_ESR_TEC) >> CAN_ESR_TEC_Pos),
-           (unsigned long)((esr & CAN_ESR_REC) >> CAN_ESR_REC_Pos),
-           lec_text[(esr & CAN_ESR_LEC) >> CAN_ESR_LEC_Pos],
-           (esr & CAN_ESR_EPVF) ? " error-passive" : "",
-           (esr & CAN_ESR_BOFF) ? " BUS-OFF" : "");
-  uart_print(line);
-}
-
-/* Accept every frame into FIFO0. Without any filter the bxCAN drops all frames. */
-static void can_filter_accept_all(void)
-{
-  CAN_FilterTypeDef filter = {0};
-
-  filter.FilterBank           = 0;
-  filter.FilterMode           = CAN_FILTERMODE_IDMASK;
-  filter.FilterScale          = CAN_FILTERSCALE_32BIT;
-  filter.FilterIdHigh         = 0x0000;
-  filter.FilterIdLow          = 0x0000;
-  filter.FilterMaskIdHigh     = 0x0000;  /* mask 0 = "don't care" for every bit -> accept all */
-  filter.FilterMaskIdLow      = 0x0000;
-  filter.FilterFIFOAssignment = CAN_RX_FIFO0;
-  filter.FilterActivation     = ENABLE;
-  filter.SlaveStartFilterBank = 14;      /* only one CAN here; HAL still wants a value */
-
-  if (HAL_CAN_ConfigFilter(&hcan1, &filter) != HAL_OK)
-  {
-    Error_Handler();
-  }
-}
 
 /* USER CODE END 4 */
 

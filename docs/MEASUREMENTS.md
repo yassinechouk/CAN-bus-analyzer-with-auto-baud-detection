@@ -108,6 +108,23 @@ Meaning:
 - Compared with B3 at the right rate (about 3700 frames/s, REC 0) this is the auto-baud decision signal.
 - REC stays at 255 after the traffic stops, because it only decreases on valid frames. Auto-baud must re-initialize the controller before judging each candidate rate.
 
+## C2: can_hw module on the bench (2026-11-30) - pass after one fix
+
+`can_hw_start()` re-initializes the bxCAN at a `bit_timing` entry in silent or normal mode; `can_hw_read()` never blocks; `can_hw_status()` reads REC, TEC, LEC and the error flags. Test firmware: silent at 250 kbit/s, restart at 500 kbit/s after 8 s; the Pi floods at 500 kbit/s at 3-6 s and 12-15 s.
+
+First run: after the restart at 500 kbit/s, `REC=255 LEC=form error-passive` stayed. **A HAL de-init + init does not clear the error counters.** REC only fell back to 0 once valid frames arrived. For auto-baud this would make every candidate after a wrong one look faulty.
+
+Fix: reset the CAN block through RCC (`__HAL_RCC_CAN1_FORCE_RESET()` / `RELEASE_RESET()`) between de-init and init. Second run:
+
+```
+1s rate=250000 rx=0 ovr=0 REC=255 TEC=0 LEC=form error-passive   (flood at the wrong rate)
+restart rate=500000 rx=0 ovr=0 REC=0 TEC=0 LEC=none              (clean state after restart)
+1s rate=500000 rx=3701 ovr=1 REC=0 TEC=0 LEC=none                (flood at the right rate)
+1s rate=500000 rx=3700 ovr=2 REC=0 TEC=0 LEC=none
+```
+
+FIFO overruns: one event per second during the flood, exactly when the test prints its summary line with a blocking UART write (about 5 ms, during which about 18 frames arrive for a 3-message FIFO). It is a limit of polling plus blocking output, made visible by the counter; capture by interrupt with a ring buffer (plan Task 6) removes it.
+
 ## Pending
 
 - Auto-baud: bit_timing table, state machine (tested on the PC first), then on the bench at each candidate rate.
