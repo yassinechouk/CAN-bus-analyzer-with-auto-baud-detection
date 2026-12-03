@@ -3,91 +3,125 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CAN Bench Dashboard</title>
+<title>CAN Bench</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<header>
-  <h1>CAN bench</h1>
-  <div class="pills">
-    <span class="pill" id="pill-serial">Analyzer</span>
-    <span class="pill" id="pill-pi">Pi network</span>
-    <span class="pill neutral" id="pill-mode">mode ?</span>
-  </div>
-</header>
+<div class="panel">
 
-<main>
-  <section class="card wide" id="rate-card">
-    <div class="rate-head">
+  <header class="hdr">
+    <div class="brand">CAN BENCH</div>
+    <div class="tells">
+      <span class="tell" id="t-demo" hidden>DEMO · no hardware</span>
+      <span class="tell" id="t-analyzer"><i></i>ANALYZER</span>
+      <span class="tell" id="t-pi"><i></i>PI NETWORK</span>
+      <span class="tell mode" id="t-mode">MODE ?</span>
+    </div>
+  </header>
+
+  <!-- ============ THE BUS ============ -->
+  <section class="bus">
+    <div class="hero">
       <div>
-        <div class="label">Bus bit rate (set on the Pi)</div>
-        <div class="big" id="pi-rate">-</div>
+        <div class="lbl">Bus speed</div>
+        <div class="rate"><span id="rate-num">—</span><small id="rate-unit"></small></div>
+        <div class="status" id="status"><b>Waiting</b> for the analyzer</div>
       </div>
-      <div class="arrow">&rarr;</div>
-      <div>
-        <div class="label">Analyzer</div>
-        <div class="big" id="an-status">-</div>
-      </div>
-    </div>
-    <div class="buttons" id="rate-buttons"></div>
-  </section>
-
-  <section class="card wide">
-    <h2>Auto-baud scan <span class="hint">slowest first; a rate is rejected at the first error, locked after 3 clean frames</span></h2>
-    <div class="scan" id="scan"></div>
-    <div class="legend"><span class="c-REJECT">REJECT</span><span class="c-QUIET">QUIET</span><span class="c-OK">OK</span><span class="c-LOCKED">LOCKED</span><span class="c-current">testing now</span></div>
-    <ul class="events" id="events"></ul>
-  </section>
-
-  <section class="card wide">
-    <h2>Analyzer vs bus truth <button class="small" id="reset-compare">reset counters</button></h2>
-    <div class="tiles" id="tiles"></div>
-    <h3>Analyzer health <span class="hint">(H line, once per second)</span></h3>
-    <div class="tiles" id="health"></div>
-    <table class="ids">
-      <thead><tr><th>ID</th><th>Message</th><th>On bus</th><th>Seen</th><th>Matched</th><th>Missed (scan)</th><th>Missed (locked)</th><th>Unexpected</th><th>Repeats</th><th>Last on bus</th><th>Last seen</th></tr></thead>
-      <tbody id="ids"></tbody>
-    </table>
-    <h3>Recent losses <span class="hint">(frames on the bus the analyzer did not report while locked, and analyzer frames that never were on the bus)</span></h3>
-    <ul class="events" id="losses"></ul>
-  </section>
-
-  <section class="card">
-    <h2>ECU network <span class="hint" id="phase"></span></h2>
-    <div class="ecus" id="ecus"></div>
-  </section>
-
-  <section class="card">
-    <h2>Driver</h2>
-    <div class="controls">
-      <label class="switch"><input type="checkbox" id="ignition"> Ignition</label>
-      <label class="switch"><input type="checkbox" id="auto"> Automatic drive cycle</label>
-      <label>Throttle <input type="range" id="throttle" min="0" max="100" value="0"><output id="throttle-v">0</output>%</label>
-      <label>Brake <input type="range" id="brake" min="0" max="100" value="0"><output id="brake-v">0</output>%</label>
-      <div class="doors">Doors
-        <label><input type="checkbox" data-door="0"> FL</label><label><input type="checkbox" data-door="1"> FR</label>
-        <label><input type="checkbox" data-door="2"> RL</label><label><input type="checkbox" data-door="3"> RR</label>
+      <div class="caught">
+        <div class="lbl">Frames caught</div>
+        <div class="n"><span id="caught-n">0</span><span class="of" id="caught-of"> / 0</span></div>
+        <div class="bar"><i id="caught-bar"></i></div>
+        <div class="s" id="caught-s">—</div>
       </div>
     </div>
-    <h2>Faults and load</h2>
-    <div class="controls">
-      <label class="switch"><input type="checkbox" id="corrupt"> Engine sends an impossible rpm (9000)</label>
-      <label class="switch"><input type="checkbox" id="babble"> Babbling idiot on 0x050</label>
-      <label>Extra load <input type="range" id="load" min="0" max="3000" step="100" value="0"><output id="load-v">0</output> frames/s</label>
-      <div class="hint">Kill an ECU with the switch on its card.</div>
+
+    <div class="dial" id="dial">
+      <div class="needle" id="needle"></div>
     </div>
-    <ul class="events" id="pi-log"></ul>
+
+    <div class="keys">
+      <span class="lbl">Set the bus speed</span>
+      <div class="keyrow" id="keys"></div>
+    </div>
   </section>
 
-  <section class="card">
-    <h2>On the bus <span class="hint">(Pi, frames really transmitted)</span></h2>
-    <table class="frames"><tbody id="truth"></tbody></table>
+  <!-- ============ THE CAR ============ -->
+  <section class="car-zone">
+    <div>
+      <h4>The car</h4>
+      <div class="gauges">
+        <div class="gauge" id="g-rpm"></div>
+        <div class="gauge" id="g-speed"></div>
+        <div class="digit"><div class="v" id="gear">—</div><div class="u">GEAR</div></div>
+        <div class="digit small"><div class="v" id="coolant">—</div><div class="u">COOLANT</div></div>
+      </div>
+      <div class="lamps" id="lamps"></div>
+      <div class="ecus" id="ecus"></div>
+    </div>
+
+    <div>
+      <h4>Driver &amp; faults</h4>
+      <div class="driver">
+        <div class="switches">
+          <button class="sw" id="sw-ignition" data-input="ignition"><i></i>Ignition</button>
+          <button class="sw" id="sw-auto" data-input="auto"><i></i><span>Automatic drive</span></button>
+          <button class="sw warn" id="sw-corrupt"><i></i>Engine reports 9000 rpm</button>
+          <button class="sw warn" id="sw-babble"><i></i>Babbling node</button>
+          <label class="load">Extra load
+            <input type="range" id="load" min="0" max="3000" step="100" value="0">
+            <output id="load-v">0/s</output>
+          </label>
+        </div>
+        <div class="feet">
+        <div class="pedal" id="p-throttle" data-input="throttle"><div class="t"><i></i></div>THROTTLE<b>0%</b></div>
+        <div class="pedal" id="p-brake" data-input="brake"><div class="t"><i></i></div>BRAKE<b>0%</b></div>
+        <div class="doors">
+          <svg viewBox="0 0 80 130" id="car">
+            <rect x="14" y="6" width="52" height="118" rx="22" class="body"/>
+            <rect x="22" y="30" width="36" height="22" rx="5" class="glass"/>
+            <rect x="22" y="86" width="36" height="16" rx="5" class="glass"/>
+            <rect x="4" y="38" width="9" height="26" rx="3" class="door" data-door="0"/>
+            <rect x="67" y="38" width="9" height="26" rx="3" class="door" data-door="1"/>
+            <rect x="4" y="70" width="9" height="26" rx="3" class="door" data-door="2"/>
+            <rect x="67" y="70" width="9" height="26" rx="3" class="door" data-door="3"/>
+          </svg>
+          <div>DOORS</div>
+        </div>
+        </div>
+      </div>
+    </div>
   </section>
-  <section class="card">
-    <h2>Seen by the analyzer <span class="hint">(time in ms since analyzer start)</span></h2>
-    <table class="frames"><tbody id="seen"></tbody></table>
+
+  <!-- ============ THE CAPTURE ============ -->
+  <section class="cap">
+    <div>
+      <h4>Inside the analyzer</h4>
+      <div class="health" id="health"></div>
+    </div>
+    <div>
+      <h4>What happened</h4>
+      <div class="tape" id="story"></div>
+    </div>
   </section>
-</main>
+
+  <section class="details">
+    <details id="d-frames">
+      <summary>Frames, side by side</summary>
+      <div class="cols">
+        <div><div class="lbl">On the bus (sent by the ECUs)</div><table class="frames" id="truth"></table></div>
+        <div><div class="lbl">Caught by the analyzer</div><table class="frames" id="seen"></table></div>
+      </div>
+    </details>
+    <details id="d-ids">
+      <summary>Per-message check <span id="ids-sum"></span></summary>
+      <table class="ids" id="ids"></table>
+      <div class="losses" id="losses"></div>
+      <button class="link" id="reset">Reset the counters</button>
+    </details>
+  </section>
+</div>
 <script src="/app.js"></script>
 </body>
 </html>

@@ -6,17 +6,17 @@ A passive CAN analyzer on an STM32L476RG (NUCLEO-L476RG) that finds the bus bit 
 
 ## Live bench dashboard
 
-The Raspberry Pi simulates a small car network (engine, brakes, gearbox, body, cluster); the dashboard changes the bus bit rate and shows the analyzer finding it again, and checks every frame the analyzer reports against what really went on the bus ([docs/DASHBOARD.md](docs/DASHBOARD.md)).
+The Raspberry Pi simulates a small car network (engine, brakes, gearbox, body, cluster); the dashboard changes the bus bit rate and shows the analyzer finding it again, and checks every frame the analyzer reports against what really went on the bus ([docs/DASHBOARD.md](docs/DASHBOARD.md)). Without hardware, `.\tools\dashboard\run.ps1 -Demo` simulates the whole bench on the PC.
 
-**The bit rate was just changed to 1 Mbit/s:** the analyzer tests the rates slowest first (QUIET = nothing heard at that rate)...
+**The bit rate was just changed to 1 Mbit/s:** the needle sweeps the 9 speeds slowest first (QUIET = nothing heard at that speed)...
 
 ![Auto-baud scan in progress](docs/img/scan.png)
 
-**...and locks:** 500k and 800k were rejected at the first bus error, 1M locked after 3 clean frames, 3.0 s in total.
+**...and locks:** 500k and 800k were rejected at the first bus error, 1M locked after 3 clean frames, 3.0 s in total; every frame sent since was caught.
 
 ![Auto-baud scan locked at 1 Mbit/s](docs/img/scan-locked.png)
 
-**Analyzer against the bus truth:** every frame the Pi transmitted was reported by the analyzer (100 %), no drop in the analyzer, decoded side by side.
+**The whole panel:** the bus on top, the car in the middle (gauges, warning lamps, the five ECUs, driver and fault controls), the analyzer's health and a plain-language log of what happened at the bottom; frame lists and the per-message check are folded away.
 
 ![Dashboard overview](docs/img/dashboard.png)
 

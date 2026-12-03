@@ -50,7 +50,7 @@ def parse(line):
 
 
 def _rate_text(rate):
-    return f"{rate / 1000:g}k" if rate < 1000000 else f"{rate / 1000000:g}M"
+    return f"{round(rate / 1000, 1):g} kbit/s" if rate < 1000000 else f"{rate / 1000000:g} Mbit/s"
 
 
 class AnalyzerState:
@@ -87,7 +87,7 @@ class AnalyzerState:
             self.mode, self.version = ev["mode"], ev["version"]
             self._clear_cells()
             self.state, self.current, self.locked_rate = "scanning", RATES[0], None
-            self._event(t, f"analyzer started, firmware {ev['version']}, {ev['mode']} mode")
+            self._event(t, f"Analyzer started (firmware {ev['version']}, {ev['mode'].replace('_', ' ')} mode)")
         elif k == "S":
             if ev["rate"] == RATES[0]:
                 self._clear_cells()  # a new scan cycle
@@ -99,19 +99,22 @@ class AnalyzerState:
             self.current = RATES[i + 1] if i + 1 < len(RATES) else None
         elif k == "L":
             self.state, self.locked_rate, self.lock_ms, self.current = "locked", ev["rate"], ev["scan_ms"], None
-            self._event(t, f"locked at {_rate_text(ev['rate'])} after {ev['scan_ms']} ms")
+            self._event(t, f"Analyzer locked at {_rate_text(ev['rate'])} in {ev['scan_ms'] / 1000:.1f} s")
         elif k == "U":
-            text = f"lock lost ({ev['reason']}"
-            text += f", {ev['errors']} error frame(s))" if ev["errors"] else ")"
+            if ev["reason"] == "silence":
+                text = "Analyzer lost the lock: the bus went silent"
+            else:
+                n = ev["errors"]
+                text = f"Analyzer lost the lock: {n} error frame{'s' if n != 1 else ''} at a new speed"
             self._event(t, text)
             self._clear_cells()
             self.state, self.locked_rate, self.current = "scanning", None, RATES[0]
         elif k == "N":
             self.state, self.current = "no_traffic", None
-            self._event(t, "no traffic on the bus")
+            self._event(t, "Analyzer: no traffic on the bus")
         elif k == "X":
             self.state, self.current = "unknown_rate", None
-            self._event(t, "traffic at an unknown rate")
+            self._event(t, "Analyzer: traffic at an unknown speed")
 
     def locked(self):
         return self.state == "locked"

@@ -1,6 +1,7 @@
 """Dashboard server: analyzer (serial) + ECU simulator (Pi, TCP) -> browser (HTTP + Server-Sent Events).
 
     python server.py [--com COM10] [--pi fe80::2ecf:67ff:fed2:98b4%12] [--http 8080]
+    python server.py --demo        (no hardware: the whole bench simulated on the PC)
 
 Open http://127.0.0.1:8080. Only the standard library and pyserial are used.
 """
@@ -20,6 +21,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "pi"))
 from ecusim import messages as msgs  # noqa: E402  (shared message catalogue)
 from compare import Comparator  # noqa: E402
+from narrate import command_text, pi_log_text  # noqa: E402
 from stm_protocol import AnalyzerState, parse  # noqa: E402
 
 SNAPSHOT_S = 0.2
@@ -66,6 +68,7 @@ class Hub:
         self.comp = Comparator()
         self.pi_state = None
         self.pi_log = collections.deque(maxlen=30)
+        self.user_log = collections.deque(maxlen=30)
         self.serial_ok = False
         self.pi_ok = False
         self.bad_lines = 0
@@ -74,6 +77,7 @@ class Hub:
         self.recent_truth = collections.deque(maxlen=25)
         self.seen_rate, self.truth_rate = Rate(), Rate()
         self.pi_send = None
+        self.demo = False
 
     def on_line(self, line):
         ev = parse(line)
@@ -105,7 +109,7 @@ class Hub:
                 self.pi_state = obj
             elif obj.get("type") == "log":
                 trace("PILOG", obj.get("msg"))
-                self.pi_log.append([time.time(), obj.get("msg", "")])
+                self.pi_log.append([time.time(), pi_log_text(obj.get("msg", ""))])
 
     def snapshot(self):
         now = time.monotonic()
@@ -123,15 +127,29 @@ class Hub:
             frames = lambda q: [  # noqa: E731
                 {"t": t, "id": f"{i:03X}", "data": d, "name": describe(i, d)[0], "text": describe(i, d)[1]}
                 for t, i, d in reversed(q)]
-            return {"links": {"serial": self.serial_ok, "pi": self.pi_ok, "bad_lines": self.bad_lines},
+            return {"links": {"serial": self.serial_ok, "pi": self.pi_ok, "bad_lines": self.bad_lines,
+                              "demo": self.demo},
                     "analyzer": self.analyzer.snapshot(), "pi": self.pi_state, "pi_log": list(self.pi_log),
+                    "story": self._story(),
                     "compare": {"total": stats["total"], "ids": ids,
                                 "losses": [dict(e, id=f"{e['id']:03X}", age=round(now - e["t"], 1))
                                            for e in reversed(self.comp.recent_losses())]},
                     "fps": {"seen": round(self.seen_rate.fps), "truth": round(self.truth_rate.fps)},
                     "seen": frames(self.recent_seen), "truth": frames(self.recent_truth)}
 
+    def _story(self):
+        """Analyzer events, Pi messages and the user's actions, newest first: [time, text, kind]."""
+        items = [[t, text, "lock" if "locked at" in text else "analyzer"] for t, text in self.analyzer.events]
+        items += [[t, text, "pi"] for t, text in self.pi_log]
+        items += [[t, text, kind] for t, text, kind in self.user_log]
+        return sorted(items, key=lambda e: e[0], reverse=True)[:8]
+
     def command(self, cmd):
+        text = command_text(cmd)
+        if text:
+            with self.lock:
+                kind = "fault" if cmd.get("cmd") == "fault" and cmd.get("on") else "user"
+                self.user_log.append([time.time(), text, kind])
         if cmd.get("cmd") == "reset_compare":
             with self.lock:
                 self.comp.reset()
@@ -183,6 +201,22 @@ def pi_thread(hub, host, port):
             pass
         hub.pi_ok, hub.pi_send = False, None
         time.sleep(1.0)
+
+
+def demo_thread(hub):
+    from demo import DemoBench
+    bench = DemoBench(hub.on_line, hub.on_pi)
+    lock = threading.Lock()
+
+    def send(cmd):
+        with lock:
+            return bench.command(cmd)
+
+    hub.demo, hub.serial_ok, hub.pi_ok, hub.pi_send = True, True, True, send
+    while True:
+        with lock:
+            bench.step(time.monotonic())
+        time.sleep(0.005)
 
 
 def make_handler(hub):
@@ -241,14 +275,19 @@ def main():
     ap.add_argument("--pi", default="fe80::2ecf:67ff:fed2:98b4%12")
     ap.add_argument("--pi-port", type=int, default=5555)
     ap.add_argument("--http", type=int, default=8080)
+    ap.add_argument("--demo", action="store_true", help="simulate the analyzer and the Pi on this PC")
     args = ap.parse_args()
 
     hub = Hub()
-    threading.Thread(target=serial_thread, args=(hub, args.com, args.baud), daemon=True).start()
-    threading.Thread(target=pi_thread, args=(hub, args.pi, args.pi_port), daemon=True).start()
+    if args.demo:
+        threading.Thread(target=demo_thread, args=(hub,), daemon=True).start()
+    else:
+        threading.Thread(target=serial_thread, args=(hub, args.com, args.baud), daemon=True).start()
+        threading.Thread(target=pi_thread, args=(hub, args.pi, args.pi_port), daemon=True).start()
     server = ThreadingHTTPServer(("127.0.0.1", args.http), make_handler(hub))
     server.daemon_threads = True
-    print(f"dashboard on http://127.0.0.1:{args.http}  (analyzer {args.com}, Pi {args.pi})", flush=True)
+    source = "DEMO, no hardware" if args.demo else f"analyzer {args.com}, Pi {args.pi}"
+    print(f"dashboard on http://127.0.0.1:{args.http}  ({source})", flush=True)
     server.serve_forever()
 
 

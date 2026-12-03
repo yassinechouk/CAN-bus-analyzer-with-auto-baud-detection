@@ -11,18 +11,26 @@
 .EXAMPLE
   .\tools\dashboard\run.ps1
   .\tools\dashboard\run.ps1 -Pi 'fe80::2ecf:67ff:fed2:98b4%12' -Com COM10
+  .\tools\dashboard\run.ps1 -Demo      # no hardware: the whole bench simulated on this PC
 #>
 param(
   [string]$Pi = 'fe80::2ecf:67ff:fed2:98b4%12',
   [string]$User = 'rpi5',
   [string]$Com = 'COM10',
   [int]$Http = 8080,
-  [switch]$NoPi
+  [switch]$NoPi,
+  [switch]$Demo
 )
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
 $py = Join-Path $here '.venv\Scripts\python.exe'
 if (-not (Test-Path $py)) { throw "Python environment missing: see docs/DASHBOARD.md (setup)" }
+
+if ($Demo) {
+  Start-Process "http://127.0.0.1:$Http"
+  & $py (Join-Path $here 'server.py') --demo --http $Http
+  return
+}
 
 if (-not $NoPi) {
   $src = Join-Path $here '..\pi'

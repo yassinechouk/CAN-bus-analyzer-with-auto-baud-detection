@@ -1,19 +1,22 @@
 "use strict";
-// Dashboard page: renders the server snapshots (Server-Sent Events) and sends commands.
+// CAN bench instrument panel. Builds the controls once, then updates text and classes from the
+// server snapshots (Server-Sent Events, 5 per second). Commands go to /api/cmd.
 
 const RATES = [10000, 20000, 50000, 100000, 125000, 250000, 500000, 800000, 1000000];
-const PI_RATES = [[50000, "50k"], [100000, "100k"], [125000, "125k"], [250000, "250k"], [500000, "500k"],
-                  [1000000, "1M"], [83333, "83.3k (not in table)"], [0, "Bus off"]];
+const KEYS = [[50000, "50k"], [100000, "100k"], [125000, "125k"], [250000, "250k"], [500000, "500k"],
+              [1000000, "1M"], [83333, "83.3k ?", "alt gap"], [0, "OFF", "alt"]];
 const LAMPS = [[1, "ENGINE"], [2, "ABS"], [4, "GEARBOX"], [8, "DOOR"], [16, "RPM"]];
-const ECU_TITLES = {EMS: "Engine", ABS: "Brakes", TCU: "Gearbox", BCM: "Body", IPC: "Cluster"};
-const STATE_TEXT = {waiting: "waiting", scanning: "scanning...", locked: "locked", no_traffic: "no traffic",
-                    unknown_rate: "unknown rate"};
+const ECUS = [["EMS", "Engine"], ["ABS", "Brakes"], ["TCU", "Gearbox"], ["BCM", "Body"], ["IPC", "Cluster"]];
+const WORD = {QUIET: "QUIET", REJECT: "ERROR", OK: "OK"};
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
-const rateText = (r) => r >= 1000000 ? `${r / 1e6}M` : r >= 1000 ? `${+(r / 1000).toFixed(1)}k` : `${r}`;
-const speed = (r) => r >= 1000000 ? `${r / 1e6} Mbit/s` : `${+(r / 1000).toFixed(1)} kbit/s`;
-const clock = (t) => new Date(t * 1000).toLocaleTimeString();
+const short = (r) => (r >= 1e6 ? `${r / 1e6}M` : `${+(r / 1000).toFixed(1)}k`);
+const clock = (t) => new Date(t * 1000).toLocaleTimeString([], {hour12: false});
+const num = (n) => Number(n || 0).toLocaleString("fr-FR");  // 23 188: thin spaces read like an instrument
+
+let snap = null;      // last snapshot, for the controls
+let piReady = false;
 
 function send(cmd) {
   return fetch("/api/cmd", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(cmd)});
@@ -21,151 +24,254 @@ function send(cmd) {
 const input = (key, value) => send({cmd: "input", key, value});
 const fault = (kind, ecu, on) => send({cmd: "fault", kind, ecu, on});
 
-// ---- static parts ----
-for (const [rate, label] of PI_RATES) {
+// ---------------------------------------------------------------- build once
+function arc(id, unit) {
+  $(id).innerHTML = `<svg viewBox="0 0 136 80"><path class="arc-bg" d="M10 72 A58 58 0 0 1 126 72"/>
+    <path class="arc" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100" d="M10 72 A58 58 0 0 1 126 72"/></svg>
+    <div class="v">—</div><div class="u">${unit}</div>`;
+}
+arc("g-rpm", "RPM");
+arc("g-speed", "KM/H");
+
+$("dial").insertAdjacentHTML("afterbegin", RATES.map((r, i) =>
+  `<div class="tick" id="tick-${r}" style="left:${(100 * i) / (RATES.length - 1)}%"><b>${short(r)}</b><em></em></div>`).join(""));
+
+for (const [rate, label, cls] of KEYS) {
   const b = document.createElement("button");
+  b.className = `key ${cls || ""}`;
   b.textContent = label;
   b.dataset.rate = rate;
+  b.title = rate === 83333 ? "83.3 kbit/s is not one of the 9 speeds the analyzer knows" : rate ? `${short(rate)}bit/s` : "Switch the bus off";
   b.onclick = () => send({cmd: "bitrate", value: rate});
-  $("rate-buttons").appendChild(b);
+  $("keys").appendChild(b);
 }
-$("scan").innerHTML = RATES.map((r) => `<div class="cell" id="cell-${r}"><div class="r">${rateText(r)}</div><div class="s"></div></div>`).join("");
 
-$("ignition").onchange = (e) => input("ignition", e.target.checked ? 1 : 0);
-$("auto").onchange = (e) => input("auto", e.target.checked ? 1 : 0);
-$("corrupt").onchange = (e) => fault("corrupt", "EMS", e.target.checked);
-$("babble").onchange = (e) => fault("babble", null, e.target.checked);
-$("reset-compare").onclick = () => send({cmd: "reset_compare"});
-for (const [id, key] of [["throttle", "throttle"], ["brake", "brake"], ["load", "load_fps"]]) {
-  $(id).oninput = (e) => { $(id + "-v").textContent = e.target.value; input(key, +e.target.value); };
-}
-document.querySelectorAll("[data-door]").forEach((box) => {
-  box.onchange = () => {
-    let mask = 0;
-    document.querySelectorAll("[data-door]").forEach((b) => { if (b.checked) mask |= 1 << +b.dataset.door; });
-    input("doors", mask);
-  };
+$("lamps").innerHTML = LAMPS.map(([bit, n]) => `<span class="lamp" data-bit="${bit}">${n}</span>`).join("");
+$("ecus").innerHTML = ECUS.map(([k, n]) => `<div class="ecu" id="ecu-${k}"><div class="top"><span class="n">${n}</span>
+  <button class="kill" data-ecu="${k}">KILL</button></div><div class="st">—</div></div>`).join("");
+document.querySelectorAll(".kill").forEach((b) => {
+  b.onclick = () => { const e = snap?.pi?.ecus?.[b.dataset.ecu]; fault("silent", b.dataset.ecu, !(e && e.silent)); };
 });
 
-// ---- rendering ----
-function setPill(id, on, text) {
-  const p = $(id);
-  p.classList.toggle("on", on);
-  p.textContent = text;
+$("sw-ignition").onclick = () => input("ignition", snap?.pi?.inputs?.ignition ? 0 : 1);
+$("sw-auto").onclick = () => input("auto", snap?.pi?.inputs?.auto ? 0 : 1);
+$("sw-corrupt").onclick = () => fault("corrupt", "EMS", !snap?.pi?.ecus?.EMS?.corrupt);
+$("sw-babble").onclick = () => fault("babble", null, !snap?.pi?.babble);
+$("load").oninput = (e) => { $("load-v").textContent = `${e.target.value}/s`; throttled("load_fps", +e.target.value); };
+document.querySelectorAll(".door").forEach((d) => {
+  d.onclick = () => input("doors", (snap?.pi?.inputs?.doors || 0) ^ (1 << +d.dataset.door));
+});
+$("reset").onclick = () => send({cmd: "reset_compare"});
+
+// Continuous controls send at most every 80 ms.
+const lastSent = {};
+function throttled(key, value) {
+  const now = performance.now();
+  if (now - (lastSent[key] || 0) > 80) { lastSent[key] = now; input(key, value); }
+  clearTimeout(throttled[key]);
+  throttled[key] = setTimeout(() => input(key, value), 120);
 }
 
-function syncControl(id, value) {
-  const el = $(id);
-  if (document.activeElement === el) return;  // never fight the user
-  if (el.type === "checkbox") el.checked = !!value;
-  else { el.value = value; const out = $(id + "-v"); if (out) out.textContent = value; }
-}
-
-function renderScan(a) {
-  for (const r of RATES) {
-    const c = a.cells[r] || {};
-    const el = $(`cell-${r}`);
-    let cls = c.result || "";
-    if (a.locked_rate === r) cls = "LOCKED";
-    el.className = `cell ${cls} ${a.current === r ? "current" : ""}`;
-    el.querySelector(".s").textContent = cls === "LOCKED" ? "LOCKED" : c.result ? `${c.result} ${c.ms} ms` : a.current === r ? "testing" : "";
-  }
-  $("events").innerHTML = a.events.slice().reverse().map(([t, text]) => `<li><span class="t">${clock(t)}</span>${esc(text)}</li>`).join("");
-}
-
-function tile(value, name, cls = "") {
-  return `<div class="tile ${cls}"><div class="v">${esc(value)}</div><div class="n">${esc(name)}</div></div>`;
-}
-
-function renderCompare(s) {
-  const t = s.compare.total;
-  const decided = t.matched + t.missed_locked;
-  const pct = decided ? (100 * t.matched / decided).toFixed(2) + " %" : "-";
-  $("tiles").innerHTML = [
-    tile(s.fps.truth, "frames/s on the bus"), tile(s.fps.seen, "frames/s seen"),
-    tile(t.truth, "on the bus (total)"), tile(t.matched, "matched", "good"),
-    tile(pct, "seen while locked", t.missed_locked ? "warn" : "good"),
-    tile(t.missed_scan, "missed while scanning", t.missed_scan ? "warn" : ""),
-    tile(t.missed_locked, "missed while locked", t.missed_locked ? "bad" : "good"),
-    tile(t.unexpected, "unexpected", t.unexpected ? "bad" : "good"),
-    tile(t.repeats, "repeats (retransmissions)"),
-  ].join("");
-  const h = s.analyzer.health;
-  $("health").innerHTML = h ? [
-    tile(h.rx_total, "frames received"), tile(h.fifo_ovr, "FIFO overruns", h.fifo_ovr ? "bad" : "good"),
-    tile(h.ring_drop, "ring drops", h.ring_drop ? "bad" : "good"), tile(h.link_drop, "link drops", h.link_drop ? "bad" : "good"),
-    tile(h.rec, "REC", h.rec ? "warn" : ""), tile(h.tec, "TEC", h.tec ? "warn" : ""),
-    tile(s.links.bad_lines, "malformed lines", s.links.bad_lines ? "bad" : "good"),
-  ].join("") : `<div class="hint">no health line yet</div>`;
-  const losses = s.compare.losses;
-  $("losses").innerHTML = losses.length ? losses.map((e) => `<li><span class="t">${e.age} s ago</span>${e.kind === "unexpected" ? "unexpected" : "missed"} ${e.id} ${esc(e.data)}</li>`).join("")
-    : `<li class="hint">none</li>`;
-  $("ids").innerHTML = s.compare.ids.map((r) => `<tr>
-    <td class="mono">${r.id}</td><td>${esc(r.name)}</td><td>${r.truth}</td><td>${r.seen}</td><td>${r.matched}</td>
-    <td>${r.missed_scan}</td><td class="${r.missed_locked ? "bad" : ""}">${r.missed_locked}</td>
-    <td class="${r.unexpected ? "bad" : ""}">${r.unexpected}</td><td>${r.repeats}</td>
-    <td class="mono">${esc(r.last_truth)}</td><td class="mono">${esc(r.last_seen)}</td></tr>`).join("");
-}
-
-function sig(name, value, unit = "") {
-  return `<div class="sig">${name}: <b>${esc(value)}</b>${unit}</div>`;
-}
-
-function renderEcus(pi) {
-  if (!pi) { $("ecus").innerHTML = `<div class="hint">waiting for the Pi...</div>`; return; }
-  const e = pi.ecus;
-  const body = {
-    EMS: (v) => sig("rpm", v.rpm) + sig("throttle", v.throttle, " %") + sig("torque", v.torque, " %") + sig("coolant", v.coolant, " °C")
-      + (v.torque_red ? sig("torque", "reduced") : "") + (v.limp ? sig("mode", "LIMP") : ""),
-    ABS: (v) => sig("speed", (v.speed ?? 0).toFixed(1), " km/h") + sig("brake", v.brake, " %") + (v.abs_active ? sig("ABS", "ACTIVE") : ""),
-    TCU: (v) => sig("gear", v.gear === 0 ? "N" : v.gear) + (v.limp ? sig("mode", "LIMP") : ""),
-    BCM: (v) => sig("ignition", v.ignition ? "on" : "off") + sig("doors", (v.doors ?? 0).toString(2).padStart(4, "0")) + (v.chime ? sig("chime", "ON") : ""),
-    IPC: (v) => sig("speed", v.speed, " km/h") + `<div class="lamps">${LAMPS.map(([bit, n]) => `<span class="lamp ${(v.warnings & bit) ? "on" : ""}">${n}</span>`).join("")}</div>`,
+// Pedals: drag up and down on the bar.
+let dragging = null;
+for (const p of document.querySelectorAll(".pedal")) {
+  const bar = p.querySelector(".t");
+  const set = (ev) => {
+    const r = bar.getBoundingClientRect();
+    const v = Math.round(Math.max(0, Math.min(100, (100 * (r.bottom - ev.clientY)) / r.height)));
+    p.querySelector("i").style.height = `${v}%`;
+    p.querySelector("b").textContent = `${v}%`;
+    throttled(p.dataset.input, v);
   };
-  $("ecus").innerHTML = Object.keys(ECU_TITLES).map((name) => {
-    const v = e[name] || {};
-    const state = v.silent ? "killed" : v.awake ? "awake" : "asleep";
-    return `<div class="ecu ${v.silent ? "silent" : v.awake ? "awake" : ""}">
-      <div class="head">${ECU_TITLES[name]} <label class="kill"><input type="checkbox" data-kill="${name}" ${v.silent ? "checked" : ""}> kill</label></div>
-      <div class="st">${name} · ${state}</div>${(body[name] || (() => ""))(v)}</div>`;
-  }).join("");
-  document.querySelectorAll("[data-kill]").forEach((b) => { b.onchange = () => fault("silent", b.dataset.kill, b.checked); });
-  $("phase").textContent = pi.driver_phase === "manual" ? "" : `drive cycle: ${pi.driver_phase}`;
-  const inp = pi.inputs;
-  syncControl("ignition", inp.ignition);
-  syncControl("auto", inp.auto);
-  syncControl("throttle", inp.throttle);
-  syncControl("brake", inp.brake);
-  syncControl("load", inp.load_fps);
-  syncControl("corrupt", e.EMS && e.EMS.corrupt);
-  syncControl("babble", pi.babble);
-  $("throttle").disabled = $("brake").disabled = !!inp.auto;
-  document.querySelectorAll("[data-door]").forEach((b) => { if (document.activeElement !== b) b.checked = !!(inp.doors & (1 << +b.dataset.door)); });
+  bar.addEventListener("pointerdown", (ev) => {
+    if (!piReady || snap?.pi?.inputs?.auto) return;
+    dragging = p; bar.setPointerCapture(ev.pointerId); set(ev);
+  });
+  bar.addEventListener("pointermove", (ev) => { if (dragging === p) set(ev); });
+  bar.addEventListener("pointerup", () => { dragging = null; });
 }
 
-function renderFrames(id, frames, isTruth) {
-  $(id).innerHTML = frames.map((f) => `<tr><td>${isTruth ? clock(f.t) : (f.t / 1000).toFixed(1)}</td>
-    <td>${f.id}</td><td>${esc(f.data)}</td><td>${esc(f.name)}</td><td title="${esc(f.text)}">${esc(f.text)}</td></tr>`).join("");
+// ---------------------------------------------------------------- update
+function rateParts(r) {
+  if (r === null || r === undefined) return ["—", ""];
+  if (r === 0) return ["OFF", ""];
+  return r >= 1e6 ? [`${r / 1e6}`, "Mbit/s"] : [`${+(r / 1000).toFixed(1)}`, "kbit/s"];
+}
+
+function renderHeader(s) {
+  $("t-demo").hidden = !s.links.demo;
+  $("t-analyzer").classList.toggle("on", s.links.serial);
+  $("t-pi").classList.toggle("on", s.links.pi);
+  const a = s.analyzer;
+  $("t-mode").textContent = !s.links.serial ? "" : a.mode ? `${a.mode.replace("_", " ")} · FW ${a.version}` : "MODE ? · reset the analyzer to see it";
+}
+
+function renderBus(s) {
+  const a = s.analyzer;
+  const bus = s.pi ? s.pi.bitrate : null;
+  const [n, u] = rateParts(bus);
+  $("rate-num").textContent = n;
+  $("rate-unit").textContent = u;
+  $("rate-num").parentElement.classList.toggle("off", !bus);
+
+  const st = $("status");
+  const lastChange = s.story.find((e) => e[1].startsWith("Analyzer lost the lock"));
+  if (!s.links.serial) { st.className = "status bad"; st.innerHTML = "<b>Analyzer not connected</b>"; }
+  else if (a.state === "locked") {
+    const m = lastChange && lastChange[1].match(/(\d+) error frame/);
+    const extra = m ? ` · the last change cost ${m[1]} error frame${m[1] === "1" ? "" : "s"}` : "";
+    st.className = "status locked";
+    st.innerHTML = `<b>● Locked</b> · found in ${(a.lock_ms / 1000).toFixed(1)} s${extra}`;
+  } else if (a.state === "scanning") {
+    st.className = "status scan";
+    st.innerHTML = `<b>◌ Searching</b>listening at ${a.current ? short(a.current) : "…"}`;
+  } else if (a.state === "no_traffic") { st.className = "status"; st.innerHTML = "<b>No traffic</b>nothing on the bus, trying again"; }
+  else if (a.state === "unknown_rate") { st.className = "status bad"; st.innerHTML = "<b>Unknown speed</b>there is traffic, but at none of the 9 speeds"; }
+  else { st.className = "status"; st.innerHTML = "<b>Waiting</b>for the analyzer"; }
+
+  const t = s.compare.total;
+  const lost = t.missed_locked + t.unexpected;
+  $("caught-n").textContent = num(t.matched);
+  $("caught-of").textContent = ` / ${num(t.truth)}`;
+  $("caught-bar").style.width = `${t.truth ? Math.min(100, (100 * t.matched) / t.truth) : 0}%`;
+  $("caught-n").closest(".caught").classList.toggle("bad", lost > 0);
+  $("caught-n").closest(".caught").classList.toggle("idle", !t.truth && !lost);
+  $("caught-s").textContent = `${num(t.missed_locked)} missed · ${num(t.unexpected)} extra · ${num(s.fps.seen)} frames/s`;
+
+  // dial
+  let needleAt = null;
+  RATES.forEach((r, i) => {
+    const c = a.cells[r] || {};
+    let cls = c.result || "";
+    let word = WORD[c.result] || "";
+    if (a.locked_rate === r) { cls = "LOCKED"; word = "LOCKED"; needleAt = i; }
+    else if (a.state === "scanning" && a.current === r) { cls = "testing"; word = "LISTENING"; needleAt = i; }
+    const el = $(`tick-${r}`);
+    el.className = `tick ${cls}`;
+    el.querySelector("em").textContent = word;
+  });
+  const nd = $("needle");
+  nd.classList.toggle("park", needleAt === null);
+  if (needleAt !== null) nd.style.left = `${(100 * needleAt) / (RATES.length - 1)}%`;
+
+  document.querySelectorAll(".key").forEach((k) => {
+    k.classList.toggle("on", bus !== null && +k.dataset.rate === bus);
+    k.disabled = !piReady;
+  });
+}
+
+function setArc(id, value, max, hotFrom) {
+  const g = $(id);
+  const pct = Math.max(0, Math.min(100, (100 * value) / max));
+  const a = g.querySelector(".arc");
+  a.style.strokeDashoffset = `${100 - pct}`;
+  a.classList.toggle("hot", hotFrom !== undefined && value >= hotFrom);
+  g.querySelector(".v").textContent = value === null ? "—" : num(Math.round(value));
+}
+
+function renderCar(s) {
+  const pi = s.pi;
+  piReady = !!(s.links.pi && pi);
+  const e = pi ? pi.ecus : {};
+  setArc("g-rpm", pi ? e.EMS.rpm : null, 7000, 6000);
+  setArc("g-speed", pi ? e.ABS.speed : null, 160);
+  $("gear").textContent = !pi ? "—" : e.TCU.gear ? e.TCU.gear : "N";
+  $("coolant").textContent = pi ? `${e.EMS.coolant}°` : "—";
+  const warn = pi ? e.IPC.warnings || 0 : 0;
+  document.querySelectorAll(".lamp").forEach((l) => l.classList.toggle("on", !!(warn & +l.dataset.bit)));
+
+  for (const [k] of ECUS) {
+    const v = e[k] || {};
+    const el = $(`ecu-${k}`);
+    el.className = `ecu ${!pi ? "" : v.silent ? "dead" : v.awake ? "awake" : ""}`;
+    const st = el.querySelector(".st");
+    let text = !pi ? "—" : v.silent ? "killed" : v.awake ? "awake" : "asleep";
+    let warnText = false;
+    if (pi && !v.silent && v.awake) {
+      if (k === "EMS" && v.corrupt) { text = "says 9000 rpm"; warnText = true; }
+      else if (k === "EMS" && v.limp) { text = "limp · rpm capped"; warnText = true; }
+      else if (k === "EMS" && v.torque_red) { text = "torque cut"; warnText = true; }
+      else if (k === "TCU" && v.limp) { text = "limp · gear 3"; warnText = true; }
+      else if (k === "ABS" && v.abs_active) { text = "ABS active"; warnText = true; }
+      else if (k === "BCM" && v.chime) { text = "door chime"; warnText = true; }
+    }
+    st.textContent = text;
+    st.classList.toggle("warn", warnText);
+    const kill = el.querySelector(".kill");
+    kill.textContent = v.silent ? "REVIVE" : "KILL";
+    kill.disabled = !piReady;
+  }
+
+  const inp = pi ? pi.inputs : {};
+  $("sw-ignition").classList.toggle("on", !!inp.ignition);
+  $("sw-auto").classList.toggle("on", !!inp.auto);
+  $("sw-auto").querySelector("span").innerHTML = `Automatic drive${pi && inp.auto && pi.driver_phase !== "manual" ? `<em>${esc(pi.driver_phase)}</em>` : ""}`;
+  $("sw-corrupt").classList.toggle("on", !!(pi && e.EMS.corrupt));
+  $("sw-babble").classList.toggle("on", !!(pi && pi.babble));
+  document.querySelectorAll(".sw").forEach((b) => { b.disabled = !piReady; });
+  $("load").disabled = !piReady;
+  if (document.activeElement !== $("load") && pi) { $("load").value = inp.load_fps; $("load-v").textContent = `${inp.load_fps}/s`; }
+
+  for (const [id, key] of [["p-throttle", "throttle"], ["p-brake", "brake"]]) {
+    const p = $(id);
+    p.classList.toggle("auto", !!inp.auto);
+    p.classList.toggle("off", !piReady);
+    if (dragging !== p && pi) {
+      p.querySelector("i").style.height = `${inp[key]}%`;
+      p.querySelector("b").textContent = `${inp[key]}%`;
+    }
+  }
+  document.querySelectorAll(".door").forEach((d) => d.classList.toggle("open", !!((inp.doors || 0) & (1 << +d.dataset.door))));
+  $("car").classList.toggle("off", !piReady);
+}
+
+function renderCapture(s) {
+  const h = s.analyzer.health;
+  const cell = (v, name, cls) => `<div class="${cls}"><b>${v}</b>${name}</div>`;
+  const z = (v, bad = "bad") => (v ? bad : "");
+  $("health").innerHTML = h ? [
+    cell(num(h.fifo_ovr), "FIFO overruns", z(h.fifo_ovr)), cell(num(h.ring_drop), "Ring drops", z(h.ring_drop)),
+    cell(num(h.link_drop), "Link drops", z(h.link_drop)), cell(h.rec, "REC", z(h.rec, "warn")),
+    cell(h.tec, "TEC", z(h.tec, "warn")), cell(num(s.links.bad_lines), "Bad lines", z(s.links.bad_lines)),
+  ].join("") : ["FIFO overruns", "Ring drops", "Link drops", "REC", "TEC"].map((n) => cell("—", n, "none")).join("");
+
+  $("story").innerHTML = s.story.length
+    ? s.story.map(([t, text, kind]) => `<div class="${kind}"><span>${clock(t)}</span>${esc(text)}</div>`).join("")
+    : `<div class="empty">Nothing yet. Switch the ignition on.</div>`;
+
+  const ids = s.compare.ids;
+  const bad = ids.reduce((n, r) => n + r.missed_locked + r.unexpected, 0);
+  $("ids-sum").textContent = ids.length ? `${ids.length} IDs${bad ? "" : ", all matched"}` : "";
+  $("ids-sum").style.color = bad ? "var(--red)" : "";
+  if ($("d-ids").open) {
+    $("ids").innerHTML = `<tr><th>ID</th><th>Message</th><th>On bus</th><th>Caught</th><th>Missed</th><th>Extra</th><th>Repeats</th></tr>`
+      + ids.map((r) => `<tr><td>${r.id}</td><td>${esc(r.name)}</td><td>${num(r.truth)}</td><td>${num(r.matched)}</td>
+        <td class="${r.missed_locked ? "bad" : ""}">${r.missed_locked}</td><td class="${r.unexpected ? "bad" : ""}">${r.unexpected}</td>
+        <td>${r.repeats}</td></tr>`).join("");
+    $("losses").innerHTML = s.compare.losses.map((l) => `${l.age} s ago · ${l.kind === "unexpected" ? "extra" : "missed"} ${l.id} ${esc(l.data)}`).join("<br>");
+  }
+  if ($("d-frames").open) {
+    const rows = (list, truth) => list.slice(0, 18).map((f) => `<tr><td>${truth ? clock(f.t) : (f.t / 1e6).toFixed(3)}</td>
+      <td>${f.id}</td><td>${f.data}</td><td>${esc(f.name)}</td><td title="${esc(f.text)}">${esc(f.text)}</td></tr>`).join("");
+    $("truth").innerHTML = rows(s.truth, true);
+    $("seen").innerHTML = rows(s.seen, false);
+  }
 }
 
 function render(s) {
-  const a = s.analyzer;
-  setPill("pill-serial", s.links.serial, s.links.serial ? "Analyzer connected" : "Analyzer not connected");
-  setPill("pill-pi", s.links.pi, s.links.pi ? "Pi network connected" : "Pi not connected");
-  $("pill-mode").textContent = a.mode ? `${a.mode} mode, fw ${a.version}` : "mode unknown (reset the analyzer to see it)";
-  const piRate = s.pi ? s.pi.bitrate : null;
-  $("pi-rate").textContent = piRate === null ? "-" : piRate ? speed(piRate) : "bus off";
-  document.querySelectorAll("#rate-buttons button").forEach((b) => b.classList.toggle("active", +b.dataset.rate === piRate));
-  $("an-status").textContent = a.state === "locked" ? `locked ${speed(a.locked_rate)} (scan ${a.lock_ms} ms)`
-    : a.state === "scanning" && a.current ? `scanning ${rateText(a.current)}...` : STATE_TEXT[a.state] || a.state;
-  renderScan(a);
-  renderCompare(s);
-  renderEcus(s.pi);
-  $("pi-log").innerHTML = s.pi_log.slice().reverse().map(([t, m]) => `<li><span class="t">${clock(t)}</span>${esc(m)}</li>`).join("");
-  renderFrames("truth", s.truth, true);
-  renderFrames("seen", s.seen, false);
+  snap = s;
+  renderHeader(s);
+  renderCar(s);   // sets piReady, used by the bus keys
+  renderBus(s);
+  renderCapture(s);
 }
 
 const source = new EventSource("/events");
 source.onmessage = (ev) => render(JSON.parse(ev.data));
-source.onerror = () => { setPill("pill-serial", false, "Dashboard server stopped"); setPill("pill-pi", false, "-"); };
+source.onerror = () => {
+  $("t-analyzer").classList.remove("on");
+  $("t-pi").classList.remove("on");
+  const st = $("status");
+  st.className = "status bad";
+  st.innerHTML = "<b>Dashboard server stopped</b>start it again with run.ps1";
+};

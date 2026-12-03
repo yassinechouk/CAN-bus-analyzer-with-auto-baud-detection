@@ -28,16 +28,24 @@ The Raspberry Pi simulates a small car network; the STM32 analyzer finds its bit
 
 It copies `tools/pi` to the Pi, asks for the Pi sudo password (needed to change the bit rate; it is not stored), starts the simulator, starts the server and opens http://127.0.0.1:8080. Stop with Ctrl+C. To restart only the PC side: `run.ps1 -NoPi`.
 
+## Demo mode (no hardware)
+
+```
+.\tools\dashboard\run.ps1 -Demo
+```
+
+The PC simulates the whole bench: the same ECU model as the Pi, and a stand-in analyzer that answers with the real text protocol (scan slowest first, QUIET far below the bus speed, ERROR near it, lock at the bus speed, then every frame). Its lines go through the same parser and comparison as the real ones; a **DEMO** lamp in the header says so. Useful for working on the page, or for showing the project without the bench.
+
 ## The page
 
-| Panel | What it shows |
+One dark instrument face, read from top to bottom. Colours carry meaning: **amber** = the bus and what you set, **green** = healthy or matched, **red** = a fault or a real loss.
+
+| Zone | What it shows |
 |---|---|
-| Bus bit rate | The rate set on the Pi, buttons to change it (50k to 1M, 83.3k which is not in the analyzer table, bus off), and the analyzer's status. |
-| Auto-baud scan | The 9 candidate rates, coloured as the analyzer tests them: REJECT (error), QUIET (nothing heard), OK (clean frames), LOCKED. The rate being tested blinks. Below: lock, loss, no-traffic and unknown-rate events. |
-| Analyzer vs bus truth | Frames per second on both sides, matched frames, losses, the analyzer's own health counters (`H` line), one row per identifier, and the list of recent losses with their data. |
-| ECU network | Engine, brakes, gearbox, body, cluster: their signals, awake/asleep, warning lamps. "kill" silences an ECU. |
-| Driver, faults and load | Ignition, automatic drive cycle, throttle, brake, doors; impossible rpm, babbling idiot, extra load up to 3000 frames/s. |
-| Frame lists | Last frames on the bus (Pi) and seen by the analyzer, decoded. |
+| The bus | The bus speed set on the Pi (large), the analyzer's state (locked / searching / no traffic / unknown speed) and "frames caught" against the frames really sent. The tuning dial: the needle sweeps the 9 speeds during a scan; under each speed, what the analyzer found there (QUIET, ERROR, LOCKED). The keys under it change the bus speed (83.3k is not one of the 9 speeds; OFF switches the bus off). |
+| The car | Rpm and speed gauges, gear, coolant, the cluster's warning lamps, and the five ECUs with their state (awake, asleep, killed, limp...) and a KILL / REVIVE button. Driver and faults: ignition, automatic drive, throttle and brake pedals (drag them), doors (click them on the car), impossible rpm, babbling node, extra load. |
+| The capture | The analyzer's own counters (FIFO overruns, ring and link drops, REC, TEC, bad lines) and "what happened": analyzer events, Pi messages and your actions in plain sentences. |
+| Folded | Frames side by side (on the bus / caught by the analyzer) and the per-message check with recent losses and "reset the counters". |
 
 **How the comparison works.** The Pi reports a frame only when its controller confirms the transmission (the SocketCAN echo), so the "on the bus" list is exactly what went on the wire. Each frame carries an alive counter, so a frame is matched with the analyzer's copy by identifier and data. A frame on the bus that the analyzer did not report within 1.5 s is *missed* (counted separately while scanning and while locked); a frame from the analyzer that never was on the bus is *unexpected*; the analyzer reporting the same frame again is a *repeat* (the retransmission of a frame nobody acknowledged yet, seen during the scan).
 

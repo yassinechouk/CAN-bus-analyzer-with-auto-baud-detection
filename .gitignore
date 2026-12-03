@@ -12,3 +12,6 @@ Release/
 # Python
 __pycache__/
 .venv/
+
+# Brainstorming mockups and plan workspaces (scratch)
+.superpowers/
