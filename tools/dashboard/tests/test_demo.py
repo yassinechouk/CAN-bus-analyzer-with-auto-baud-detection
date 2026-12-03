@@ -62,7 +62,8 @@ class DemoTest(unittest.TestCase):
         locks = [parse(line) for _, line in r.lines if line.startswith("L ")]
         self.assertTrue(locks, "no lock")
         self.assertEqual(locks[0]["rate"], 500000)
-        self.assertTrue(2400 <= locks[0]["scan_ms"] <= 2600, locks[0]["scan_ms"])
+        self.assertLess(locks[0]["scan_ms"], 100, "the analyzer measures the bit time: a few ms, not a scan")
+        self.assertIn("M 2000 500000 256", [line for _, line in r.lines])
 
     def test_frames_match_truth(self):
         r = Rig()
@@ -85,13 +86,22 @@ class DemoTest(unittest.TestCase):
         self.assertTrue(any(line.startswith("L 250000 ") for line in after), after[:12])
         self.assertTrue(any(o["type"] == "log" for o in r.pi))
 
-    def test_unknown_rate_gives_x(self):
+    def test_83k_is_measured_and_locked(self):
         r = Rig()
         r.cmd(cmd="input", key="ignition", value=1)
         r.cmd(cmd="bitrate", value=83333)
-        r.run(8.0)
-        self.assertIn("X", [line for _, line in r.lines])
-        self.assertFalse(any(line.startswith("L ") for _, line in r.lines))
+        r.run(3.0)
+        lines = [line for _, line in r.lines]
+        self.assertTrue(any(line.startswith("M 12000 83333 ") for line in lines), lines[:6])
+        self.assertTrue(any(line.startswith("L 83333 ") for line in lines))
+        self.assertNotIn("X", lines)
+
+    def test_no_traffic_measure_fails_then_scan(self):
+        r = Rig()
+        r.run(6.0)
+        lines = [line for _, line in r.lines]
+        self.assertIn("M 0 0 0", lines)
+        self.assertIn("S 10000 QUIET 500 -", lines)
 
     def test_bus_off_gives_n(self):
         r = Rig()

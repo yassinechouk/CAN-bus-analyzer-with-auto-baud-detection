@@ -103,6 +103,49 @@ static void test_known_values(void)
         "500 kbit/s sample point should be 87.5 %% as on the bench");
 }
 
+/* A timing computed for any measured rate: valid for the bxCAN, rate error <= 1 %, sample point
+ * near 87.5 %. */
+static void check_computed(uint32_t rate, uint32_t want_err_permille)
+{
+  bit_timing_t bt;
+  CHECK(bit_timing_compute(BIT_TIMING_CAN_CLOCK_HZ, rate, &bt) == 0, "no timing for %u", (unsigned)rate);
+  uint32_t actual = bit_timing_actual_bitrate(&bt, BIT_TIMING_CAN_CLOCK_HZ);
+  uint32_t diff = (actual > rate) ? actual - rate : rate - actual;
+  CHECK((uint64_t)diff * 1000U <= (uint64_t)rate * want_err_permille, "%u: actual %u", (unsigned)rate, (unsigned)actual);
+  CHECK(bt.prescaler >= 1U && bt.prescaler <= 1024U, "%u: prescaler %u", (unsigned)rate, (unsigned)bt.prescaler);
+  CHECK(bt.bs1_tq >= 1U && bt.bs1_tq <= 16U && bt.bs2_tq >= 1U && bt.bs2_tq <= 8U, "%u: segments %u/%u", (unsigned)rate, (unsigned)bt.bs1_tq, (unsigned)bt.bs2_tq);
+  CHECK(bt.sjw_tq >= 1U && bt.sjw_tq <= bt.bs2_tq, "%u: sjw", (unsigned)rate);
+  uint32_t sp = bit_timing_sample_point_permille(&bt);
+  CHECK(sp >= 800U && sp <= 900U, "%u: sample point %u", (unsigned)rate, (unsigned)sp);
+  CHECK(bt.bitrate == actual, "%u: bitrate field must be the real rate", (unsigned)rate);
+}
+
+static void test_compute(void)
+{
+  bit_timing_t bt;
+  check_computed(83333, 0);   /* 80 MHz / (60 x 16) exactly: the rate is rounded down */
+  CHECK(bit_timing_compute(BIT_TIMING_CAN_CLOCK_HZ, 83333, &bt) == 0 && bt.prescaler * (1U + bt.bs1_tq + bt.bs2_tq) == 960U,
+        "83.3k must be 960 clocks per bit");
+  check_computed(33333, 1);
+  check_computed(47619, 10);
+  check_computed(500000, 0);
+  check_computed(1000000, 0);
+  check_computed(10000, 0);
+  CHECK(bit_timing_compute(BIT_TIMING_CAN_CLOCK_HZ, 0, &bt) != 0, "rate 0 must fail");
+  CHECK(bit_timing_compute(BIT_TIMING_CAN_CLOCK_HZ, 3000000, &bt) != 0, "3 Mbit/s must fail (fewer than 8 quanta)");
+}
+
+static void test_nearest(void)
+{
+  const bit_timing_t *bt = bit_timing_nearest(499000, 15);
+  CHECK(bt != NULL && bt->bitrate == 500000U, "499 kbit/s must snap to 500k");
+  bt = bit_timing_nearest(1010000, 15);
+  CHECK(bt != NULL && bt->bitrate == 1000000U, "1.01 Mbit/s must snap to 1M");
+  CHECK(bit_timing_nearest(83333, 15) == NULL, "83.3k is not near any table rate");
+  CHECK(bit_timing_nearest(600000, 15) == NULL, "600k is not near any table rate");
+  CHECK(bit_timing_nearest(509000, 15) == NULL, "509k is 1.8 %% away from 500k: too far");
+}
+
 int main(void)
 {
   test_exact_bitrate();
@@ -111,6 +154,8 @@ int main(void)
   test_sorted_no_duplicate();
   test_lookup();
   test_known_values();
+  test_compute();
+  test_nearest();
 
   return check_report();
 }

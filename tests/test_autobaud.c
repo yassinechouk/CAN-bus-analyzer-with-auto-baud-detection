@@ -24,12 +24,19 @@ static void record(const autobaud_event_t *ev)
   }
 }
 
-static void start(autobaud_mode_t mode, uint32_t bus_rate, uint64_t period_us)
+static void start_m(autobaud_mode_t mode, uint32_t bus_rate, uint64_t period_us, int measure)
 {
   fake_reset();
   event_count = 0;
   fake_bus_set(bus_rate, period_us);
+  autobaud_enable_measure(measure);
   autobaud_init(mode, record, fake_now());
+}
+
+/* The scan tests run with the measurement off, so the scan itself stays covered. */
+static void start(autobaud_mode_t mode, uint32_t bus_rate, uint64_t period_us)
+{
+  start_m(mode, bus_rate, period_us, 0);
 }
 
 /* Index of the first event of this type from index from, or -1. */
@@ -178,6 +185,105 @@ static void test_stale_frames_ignored(void)
   CHECK(events[ok].type == AB_EV_STEP && events[ok].ms < 1000U, "step time wrapped: %u ms", (unsigned)events[ok].ms);
 }
 
+/* ---- measuring the bit time ---- */
+
+static void test_measure_locks_fast(void)
+{
+  start_m(AB_REAL_BUS, 500000, 10000, 1);
+  fake_bus_run_until(1 * S_US);
+  int m = find_event(AB_EV_MEASURE, 0);
+  int lock = find_event(AB_EV_LOCK, 0);
+  CHECK(m >= 0 && events[m].rate >= 495000U && events[m].rate <= 505000U, "measured %u", m >= 0 ? (unsigned)events[m].rate : 0U);
+  CHECK(m >= 0 && events[m].detail >= 64U && events[m].bit_ns >= 1990U && events[m].bit_ns <= 2010U, "edges / bit_ns wrong");
+  CHECK(lock >= 0 && events[lock].rate == 500000U && events[lock].ms < 400U, "no fast lock at 500k (%u ms)", lock >= 0 ? (unsigned)events[lock].ms : 0U);
+  CHECK(lock >= 0 && find_event(AB_EV_STEP, 0) >= 0 && events[find_event(AB_EV_STEP, 0)].step == HL_STEP_OK, "the only step must be the confirmation");
+}
+
+static void test_measure_locks_83k(void)
+{
+  start_m(AB_REAL_BUS, 83333, 10000, 1);
+  fake_bus_run_until(2 * S_US);
+  int lock = find_event(AB_EV_LOCK, 0);
+  CHECK(lock >= 0 && events[lock].rate == 83333U, "83.3k (not in the table) did not lock");
+  CHECK(autobaud_locked_rate() != NULL && autobaud_locked_rate()->prescaler == 60U, "83.3k must use 60 x 16 quanta");
+}
+
+static void test_no_edges_falls_back_to_scan(void)
+{
+  start_m(AB_REAL_BUS, 0, 0, 1);
+  fake_bus_run_until(8 * S_US);
+  int m = find_event(AB_EV_MEASURE, 0);
+  CHECK(m >= 0 && events[m].rate == 0U, "an empty bus must give a failed measurement");
+  CHECK(find_event(AB_EV_STEP, m) >= 0, "the scan must run after a failed measurement");
+  CHECK(find_event(AB_EV_NO_TRAFFIC, 0) >= 0, "empty bus must still end in NO_TRAFFIC");
+}
+
+static void test_wrong_measure_falls_back(void)
+{
+  start_m(AB_REAL_BUS, 500000, 10000, 1);
+  fake_bus_edge_rate(250000);  /* the edges lie: they say 250k, the frames are at 500k */
+  fake_bus_run_until(6 * S_US);
+  int m = find_event(AB_EV_MEASURE, 0);
+  int rej = find_event(AB_EV_STEP, m);
+  int lock = find_event(AB_EV_LOCK, 0);
+  CHECK(m >= 0 && events[m].rate >= 247500U && events[m].rate <= 252500U, "measure should say 250k");
+  CHECK(rej >= 0 && events[rej].rate == 250000U && events[rej].step == HL_STEP_REJECT, "250k must be rejected by the confirmation");
+  CHECK(lock >= 0 && events[lock].rate == 500000U, "the scan must then find 500k");
+  for (int i = 0; i < event_count; i++)
+  {
+    CHECK(!(events[i].type == AB_EV_LOCK && events[i].rate == 250000U), "never lock on the wrong measurement");
+  }
+}
+
+/* Bench ACK: right after a rate change the lone Pi damages its first frames with active error
+ * flags. A good measurement whose confirmation fails is measured and confirmed again (3 tries)
+ * before the slow scan. */
+static void test_confirm_retries_measure(void)
+{
+  start_m(AB_REAL_BUS, 500000, 10000, 1);
+  fake_bus_damage_next(1);
+  fake_bus_run_until(2 * S_US);
+  int lock = find_event(AB_EV_LOCK, 0);
+  int measures = 0;
+  for (int i = 0; i < (lock < 0 ? event_count : lock); i++)
+  {
+    measures += events[i].type == AB_EV_MEASURE;
+    CHECK(!(events[i].type == AB_EV_STEP && events[i].rate == 10000U), "no slow scan after one damaged frame");
+  }
+  CHECK(lock >= 0 && events[lock].rate == 500000U && events[lock].ms < 1000U, "500k not locked quickly after a retry");
+  CHECK(measures == 2, "expected 2 measurements, got %d", measures);
+}
+
+static void test_confirm_gives_up_after_three(void)
+{
+  start_m(AB_REAL_BUS, 500000, 10000, 1);
+  fake_bus_damage_next(1000);
+  fake_bus_run_until(4 * S_US);
+  int first_scan = -1, measures = 0;
+  for (int i = 0; i < event_count; i++)
+  {
+    if (events[i].type == AB_EV_STEP && events[i].rate == 10000U)
+    {
+      first_scan = i;
+      break;
+    }
+    measures += events[i].type == AB_EV_MEASURE;
+  }
+  CHECK(first_scan >= 0 && measures == 3, "the scan must start after 3 failed confirmations (%d)", measures);
+}
+
+static void test_measure_again_after_lost(void)
+{
+  start_m(AB_REAL_BUS, 500000, 10000, 1);
+  fake_bus_run_until(1 * S_US);
+  fake_bus_set(250000, 10000);
+  fake_bus_run_until(3 * S_US);
+  int lost = find_event(AB_EV_LOST, 0);
+  int m2 = (lost >= 0) ? find_event(AB_EV_MEASURE, lost) : -1;
+  int lock2 = (m2 >= 0) ? find_event(AB_EV_LOCK, m2) : -1;
+  CHECK(m2 >= 0 && lock2 >= 0 && events[lock2].rate == 250000U, "after a rate change the new rate must be measured and locked");
+}
+
 /* Empty bus: NO_TRAFFIC after one cycle, then a new cycle 1 s later. */
 static void test_empty_bus(void)
 {
@@ -278,6 +384,13 @@ int main(void)
   test_needs_three_frames();
   test_sparse_bus_locks();
   test_one_second_bus_locks();
+  test_measure_locks_fast();
+  test_measure_locks_83k();
+  test_no_edges_falls_back_to_scan();
+  test_wrong_measure_falls_back();
+  test_measure_again_after_lost();
+  test_confirm_retries_measure();
+  test_confirm_gives_up_after_three();
   test_stale_frames_ignored();
   test_empty_bus();
   test_unknown_rate();

@@ -54,6 +54,12 @@ size_t hl_format_lock(char *buf, size_t n, uint32_t rate, uint32_t scan_ms)
   return finish(buf, n, snprintf(buf, n, "L %lu %lu\r\n", (unsigned long)rate, (unsigned long)scan_ms));
 }
 
+size_t hl_format_measure(char *buf, size_t n, uint32_t bit_ns, uint32_t rate, uint32_t edges)
+{
+  return finish(buf, n, snprintf(buf, n, "M %lu %lu %lu\r\n", (unsigned long)bit_ns, (unsigned long)rate,
+                                 (unsigned long)edges));
+}
+
 size_t hl_format_lost(char *buf, size_t n, const char *reason, uint32_t error_frames)
 {
   return finish(buf, n, snprintf(buf, n, "U %s %lu\r\n", reason, (unsigned long)error_frames));

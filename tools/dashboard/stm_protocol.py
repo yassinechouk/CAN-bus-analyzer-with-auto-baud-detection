@@ -33,6 +33,8 @@ def parse(line):
                     "dlc": dlc, "rtr": rtr, "data": data}
         if k == "S" and len(p) == 5 and p[2] in ("REJECT", "QUIET", "OK"):
             return {"k": "S", "rate": _int(p[1]), "result": p[2], "ms": _int(p[3]), "detail": p[4]}
+        if k == "M" and len(p) == 4:
+            return {"k": "M", "bit_ns": _int(p[1]), "rate": _int(p[2]), "edges": _int(p[3])}
         if k == "L" and len(p) == 3:
             return {"k": "L", "rate": _int(p[1]), "scan_ms": _int(p[2])}
         if k == "U" and len(p) == 3:
@@ -64,6 +66,7 @@ class AnalyzerState:
         self.lock_ms = None
         self.current = None
         self.health = None
+        self.measure = None  # last bit-time measurement: rate (0 = failed), bit_ns, edges
         self.frames = 0
         self.events = []
         self._clear_cells()
@@ -86,7 +89,7 @@ class AnalyzerState:
         elif k == "B":
             self.mode, self.version = ev["mode"], ev["version"]
             self._clear_cells()
-            self.state, self.current, self.locked_rate = "scanning", RATES[0], None
+            self.state, self.current, self.locked_rate = "measuring", None, None
             self._event(t, f"Analyzer started (firmware {ev['version']}, {ev['mode'].replace('_', ' ')} mode)")
         elif k == "S":
             if ev["rate"] == RATES[0]:
@@ -97,6 +100,13 @@ class AnalyzerState:
                 self.state = "scanning"
             i = RATES.index(ev["rate"]) if ev["rate"] in RATES else len(RATES)
             self.current = RATES[i + 1] if i + 1 < len(RATES) else None
+        elif k == "M":
+            self.measure = {"rate": ev["rate"], "bit_ns": ev["bit_ns"], "edges": ev["edges"]}
+            if ev["rate"]:
+                self._event(t, f"Analyzer measured {_rate_text(ev['rate'])} (one bit = {ev['bit_ns'] / 1000:g} us, "
+                               f"{ev['edges']} edges), confirming")
+            else:
+                self._event(t, f"Analyzer could not measure the bit time ({ev['edges']} edges), scanning instead")
         elif k == "L":
             self.state, self.locked_rate, self.lock_ms, self.current = "locked", ev["rate"], ev["scan_ms"], None
             self._event(t, f"Analyzer locked at {_rate_text(ev['rate'])} in {ev['scan_ms'] / 1000:.1f} s")
@@ -108,7 +118,7 @@ class AnalyzerState:
                 text = f"Analyzer lost the lock: {n} error frame{'s' if n != 1 else ''} at a new speed"
             self._event(t, text)
             self._clear_cells()
-            self.state, self.locked_rate, self.current = "scanning", None, RATES[0]
+            self.state, self.locked_rate, self.current = "measuring", None, None
         elif k == "N":
             self.state, self.current = "no_traffic", None
             self._event(t, "Analyzer: no traffic on the bus")
@@ -122,5 +132,5 @@ class AnalyzerState:
     def snapshot(self):
         return {"state": self.state, "mode": self.mode, "version": self.version, "current": self.current,
                 "locked_rate": self.locked_rate, "lock_ms": self.lock_ms, "health": self.health,
-                "frames": self.frames, "events": self.events[-40:],
+                "frames": self.frames, "events": self.events[-40:], "measure": self.measure,
                 "cells": {str(r): c for r, c in self.cells.items()}}

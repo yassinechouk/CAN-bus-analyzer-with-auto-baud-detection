@@ -2,8 +2,9 @@
 
 The real ECU model (tools/pi/ecusim/model.py) runs on a simulated bus, and a stand-in analyzer
 answers with the real text protocol (README "Output protocol"), following the behaviour measured
-on the bench: scan slowest first, QUIET far below the bus rate, REJECT near it and above it,
-lock at the bus rate, then one F line per frame. The dashboard server feeds these lines and the
+on the bench: first it measures the bit time (M line, then a confirmed lock in milliseconds, any
+rate); with no traffic to measure it scans slowest first (QUIET far below the bus rate, REJECT
+near it and above it, lock at the bus rate). Once locked, one F line per frame. The dashboard server feeds these lines and the
 Pi-like messages into the same Hub as the hardware, so the page cannot tell the difference
 (except for the DEMO telltale).
 
@@ -18,6 +19,8 @@ from ecusim.model import Network  # noqa: E402
 from stm_protocol import RATES  # noqa: E402
 
 TICK = 0.005          # simulation step, s
+MEASURE_WINDOW_S = 0.3  # edge capture gives up after this with no traffic
+EDGES = 256           # edges captured per measurement
 QUIET_S = 0.5         # listening window of a candidate with nothing to hear (firmware floor)
 REJECT_S = 0.02       # time to the first error at a wrong rate
 RETRY_S = 1.0         # after N or X
@@ -123,7 +126,8 @@ class DemoBench:
 
     # ---- stand-in analyzer ----
     def _begin_scan(self, t):
-        self.state, self.idx, self.any_reject, self.scan_start = "scan", 0, False, t
+        """Measure first (as the firmware does), the scan only if that fails."""
+        self.state, self.idx, self.any_reject, self.scan_start = "measure", 0, False, t
         self.step_start = t
 
     def _next(self, t):
@@ -138,6 +142,20 @@ class DemoBench:
         if self.state == "wait":
             if t >= self.retry_at:
                 self._begin_scan(t)
+            return
+        if self.state == "measure":
+            traffic = self.bitrate and t - self.last_traffic <= TRAFFIC_AGE
+            # 256 falling edges, about one every 6 bits, at least a few ms
+            if traffic and t - self.step_start >= max(0.003, EDGES * 6 / self.bitrate):
+                r = self.bitrate
+                ms = int((t - self.scan_start) * 1000)
+                self.on_line(f"M {round(1e9 / r)} {r} {EDGES}")
+                self.on_line(f"S {r} OK 1 3")
+                self.on_line(f"L {r} {max(ms, 1)}")
+                self.state, self.locked_rate, self.last_frame = "locked", r, t
+            elif t - self.step_start >= MEASURE_WINDOW_S:
+                self.on_line("M 0 0 0")
+                self.state, self.step_start = "scan", t
             return
         if self.state == "locked":
             if traffic_now and self.bitrate != self.locked_rate:

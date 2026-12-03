@@ -8,11 +8,11 @@ A passive CAN analyzer on an STM32L476RG (NUCLEO-L476RG) that finds the bus bit 
 
 The Raspberry Pi simulates a small car network (engine, brakes, gearbox, body, cluster); the dashboard changes the bus bit rate and shows the analyzer finding it again, and checks every frame the analyzer reports against what really went on the bus ([docs/DASHBOARD.md](docs/DASHBOARD.md)). Without hardware, `.\tools\dashboard\run.ps1 -Demo` simulates the whole bench on the PC.
 
-**The bit rate was just changed to 1 Mbit/s:** the needle sweeps the 9 speeds slowest first (QUIET = nothing heard at that speed)...
+**The bus was just switched to 83.3 kbit/s, a speed outside the analyzer's table:** the analyzer timed the edges on the bus, measured one bit = 11.999 µs, confirmed it with 3 clean frames and locked in 47 ms. Every frame sent since was caught.
 
-![Auto-baud scan in progress](docs/img/scan.png)
+![Bit time measured: 83.3 kbit/s locked in 47 ms](docs/img/measured.png)
 
-**...and locks:** 500k and 800k were rejected at the first bus error, 1M locked after 3 clean frames, 3.0 s in total; every frame sent since was caught.
+**When there is nothing to measure,** it falls back to scanning its 9 speeds slowest first. Here the scan locked on 1M: 500k and 800k were rejected at the first bus error, 1M locked after 3 clean frames, 3.0 s in total; every frame sent since was caught.
 
 ![Auto-baud scan locked at 1 Mbit/s](docs/img/scan-locked.png)
 
@@ -26,7 +26,8 @@ The Raspberry Pi simulates a small car network (engine, brakes, gearbox, body, c
 
 ## What it does
 
-- **Auto-baud:** scans 9 rates (10k, 20k, 50k, 100k, 125k, 250k, 500k, 800k, 1M), slowest first. A rate is rejected at the first bus error and locked after 3 clean frames. The analyzer re-scans by itself when the rate changes or the bus goes quiet for 2 s.
+- **Auto-baud by measuring the bit time:** TIM4 timestamps the falling edges of the bus on the CAN receive pin itself (PB8 doubles as TIM4_CH3). Intervals between falling edges are whole numbers of bits; the shortest one (2 bits, or 3 to 5 when the traffic has no `1010` pattern) gives the bit time, so any rate from 5 kbit/s to 1 Mbit/s is found in milliseconds. The measured rate is then confirmed with 3 clean frames in silent mode before locking, so a wrong measurement can never lock.
+- **Fallback scan:** if the measurement fails, the analyzer scans 9 standard rates (10k to 1M) slowest first: rejected at the first bus error, locked after 3 clean frames. It measures again by itself when the rate changes or the bus goes quiet for 2 s.
 - **Capture:** CAN RX interrupt, cycle-counter timestamp, 256-frame ring buffer, 64-bit microsecond time.
 - **Output:** one text line per event over the ST-LINK virtual COM port at 2 Mbaud, never blocking the capture.
 - **Two modes:** `REAL_BUS` (always silent, the default) and `BENCH_ACK` (acknowledges frames after lock, for a bench where the analyzer is the only other node).
@@ -35,17 +36,18 @@ The Raspberry Pi simulates a small car network (engine, brakes, gearbox, body, c
 
 | Test | Result |
 |---|---|
-| Lock time | 125k: 0.86 s, 250k: 1.5 s, 500k: 2.5 s, 1M: 3.0 s |
-| Unknown rate (83.3k) | reported as `X`, no false lock |
+| Lock time, measured | 1M: 3 ms, 500k: 5 ms, 250k: 17 ms, 125k: 31 ms, 100k: 44 ms, 50k: 75 ms (the scan alone: 1 to 3 s) |
+| Rates outside the table | 83.3k locked in 47 ms, 33.3k in 102 ms (the scan alone reported `X`) |
+| Wrong measurement | never locked: confirmed with 3 clean frames first, else measured again, then scan |
 | Bus off | `N` (no traffic) |
 | Maximum load, 500k, bench ACK | 20,080 frames sent by the Pi, 20,080 captured, 0 drops |
 | 1M flood (unacknowledged repeats) | 0 FIFO overruns; ring and link drops counted in `H` |
 | Rate change in bench ACK mode | 1 error frame, then the new rate is found again |
-| Host tests | 477 checks, 0 failures |
+| Host tests | 603 checks in C (firmware logic), 52 tests in Python (simulator, dashboard), 0 failures |
 
 ## Hardware
 
-- NUCLEO-L476RG with an SN65HVD230 transceiver on CAN1 (PB8 = RX, PB9 = TX).
+- NUCLEO-L476RG with an SN65HVD230 transceiver on CAN1 (PB8 = RX, PB9 = TX). System clock 80 MHz from the ST-LINK's 8 MHz MCO (HSE bypass), not the internal RC oscillator.
 - Second node: Raspberry Pi 5 with a Waveshare RS485 CAN HAT (MCP2515, 12 MHz crystal), SocketCAN `can0`.
 - 120 Ω at each end of the bus (60 Ω measured between CANH and CANL).
 
@@ -57,6 +59,7 @@ Serial port: ST-LINK VCP, 2,000,000 baud, 8N1, one line per event ending in `\r\
 |---|---|
 | `B <version> <mode>` | boot |
 | `S <rate> REJECT\|QUIET\|OK <ms> <detail>` | one scan step |
+| `M <bit_ns> <rate> <edges>` | bit-time measurement (`M 0 0 <edges>` = failed, the scan follows) |
 | `L <rate> <scan_ms>` | rate locked |
 | `U <reason> <error_frames>` | lock lost (`errors` or `silence`) |
 | `N` / `X` | no traffic / traffic at no known rate |

@@ -57,6 +57,7 @@ static void on_event(const autobaud_event_t *ev)
     case AB_EV_LOST:         len = hl_format_lost(line, sizeof(line), ev->reason, ev->error_frames); break;
     case AB_EV_NO_TRAFFIC:   len = hl_format_no_traffic(line, sizeof(line)); break;
     case AB_EV_UNKNOWN_RATE: len = hl_format_unknown_rate(line, sizeof(line)); break;
+    case AB_EV_MEASURE:      len = hl_format_measure(line, sizeof(line), ev->bit_ns, ev->rate, ev->detail); break;
   }
   send(line, len);
 }

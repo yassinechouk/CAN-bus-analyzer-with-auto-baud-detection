@@ -49,6 +49,10 @@ int can_hw_start(const bit_timing_t *bt, can_hw_mode_t mode);
  * can be told apart from one received at the current rate. */
 uint32_t can_hw_epoch(void);
 
+/* Stop the controller and release its pins (PB8 can then be used by edge_capture).
+ * can_hw_start() brings everything back. */
+void can_hw_stop(void);
+
 /* Received frames are not read here: the RX FIFO0 interrupt takes every frame, stamps it
  * with the cycle counter and pushes it into ringbuf (see ringbuf.h); the main loop pops them.
  * Reading the FIFO elsewhere would compete with the interrupt. */

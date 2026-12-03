@@ -57,6 +57,9 @@ static void test_lock_lost(void)
   CHECK_LINE(hl_format_lock(buf, sizeof(buf), 500000, 812), "L 500000 812\r\n");
   CHECK_LINE(hl_format_lost(buf, sizeof(buf), "errors", 2), "U errors 2\r\n");
   CHECK_LINE(hl_format_lost(buf, sizeof(buf), "silence", 0), "U silence 0\r\n");
+  CHECK_LINE(hl_format_measure(buf, sizeof(buf), 2000, 500000, 256), "M 2000 500000 256\r\n");
+  CHECK_LINE(hl_format_measure(buf, sizeof(buf), 12000, 83333, 140), "M 12000 83333 140\r\n");
+  CHECK_LINE(hl_format_measure(buf, sizeof(buf), 0, 0, 5), "M 0 0 5\r\n");
   CHECK_LINE(hl_format_no_traffic(buf, sizeof(buf)), "N\r\n");
   CHECK_LINE(hl_format_unknown_rate(buf, sizeof(buf)), "X\r\n");
 }

@@ -41,6 +41,9 @@ size_t hl_format_step(char *buf, size_t n, uint32_t rate, hl_step_t result, uint
 /* "L <rate> <scan_ms>" */
 size_t hl_format_lock(char *buf, size_t n, uint32_t rate, uint32_t scan_ms);
 
+/* "M <bit_ns> <rate> <edges>": result of a bit-time measurement ("M 0 0 <edges>" if it failed) */
+size_t hl_format_measure(char *buf, size_t n, uint32_t bit_ns, uint32_t rate, uint32_t edges);
+
 /* "U <reason> <error_frames>" */
 size_t hl_format_lost(char *buf, size_t n, const char *reason, uint32_t error_frames);
 

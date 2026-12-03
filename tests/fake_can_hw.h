@@ -31,6 +31,15 @@ uint64_t fake_now(void);
 /* Reset time to 0 and the controller to "never started". */
 void fake_reset(void);
 
+/* While edge_capture is running, every frame time produces the falling edges of one frame
+ * (SOF, 1010, then random runs) at this rate. Default after fake_bus_set: the bus rate.
+ * A different value simulates a wrong measurement. 0 = no edges. */
+void fake_bus_edge_rate(uint32_t rate);
+
+/* The next n frames at the matching rate arrive damaged (error, as when a lone transmitter's
+ * active error flags overwrite the end of its unacknowledged frames). */
+void fake_bus_damage_next(uint32_t n);
+
 /* Mode and rate of the last can_hw_start(), and how many times it was called. */
 can_hw_mode_t fake_last_mode(void);
 uint32_t fake_last_rate(void);

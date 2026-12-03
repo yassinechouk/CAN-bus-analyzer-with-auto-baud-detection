@@ -39,6 +39,14 @@ const bit_timing_t *bit_timing_find(uint32_t bitrate);
  * Equal to bt->bitrate when the entry is correct. */
 uint32_t bit_timing_actual_bitrate(const bit_timing_t *bt, uint32_t can_clock_hz);
 
+/* Table entry whose rate is within tol_permille of rate (nearest one), or NULL. */
+const bit_timing_t *bit_timing_nearest(uint32_t rate, uint32_t tol_permille);
+
+/* Compute a timing for any rate (a measured one, possibly not in the table): 8 to 25 time
+ * quanta, sample point as close as possible to 87.5 %, SJW 1, rate error at most 1 %.
+ * out->bitrate is set to the rate really produced. Returns 0, or -1 if no timing fits. */
+int bit_timing_compute(uint32_t can_clock_hz, uint32_t rate, bit_timing_t *out);
+
 /* Sample point in per mille: 875 means 87.5 %. Integers only, same result on PC and STM32. */
 uint32_t bit_timing_sample_point_permille(const bit_timing_t *bt);
 

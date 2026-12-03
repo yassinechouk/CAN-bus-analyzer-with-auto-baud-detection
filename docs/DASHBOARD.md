@@ -42,7 +42,7 @@ One dark instrument face, read from top to bottom. Colours carry meaning: **ambe
 
 | Zone | What it shows |
 |---|---|
-| The bus | The bus speed set on the Pi (large), the analyzer's state (locked / searching / no traffic / unknown speed) and "frames caught" against the frames really sent. The tuning dial: the needle sweeps the 9 speeds during a scan; under each speed, what the analyzer found there (QUIET, ERROR, LOCKED). The keys under it change the bus speed (83.3k is not one of the 9 speeds; OFF switches the bus off). |
+| The bus | The bus speed set on the Pi (large), the analyzer's state (locked / searching / no traffic / unknown speed) and "frames caught" against the frames really sent. The tuning dial: the needle sweeps the 9 speeds during a scan; under each speed, what the analyzer found there (QUIET, ERROR, LOCKED). The keys under it change the bus speed (83.3k and 33.3k are not among the 9 table speeds: the analyzer finds them by measuring the bit time and the dial shows a MEASURED marker where they fall; OFF switches the bus off). |
 | The car | Rpm and speed gauges, gear, coolant, the cluster's warning lamps, and the five ECUs with their state (awake, asleep, killed, limp...) and a KILL / REVIVE button. Driver and faults: ignition, automatic drive, throttle and brake pedals (drag them), doors (click them on the car), impossible rpm, babbling node, extra load. |
 | The capture | The analyzer's own counters (FIFO overruns, ring and link drops, REC, TEC, bad lines) and "what happened": analyzer events, Pi messages and your actions in plain sentences. |
 | Folded | Frames side by side (on the bus / caught by the analyzer) and the per-message check with recent losses and "reset the counters". |
@@ -55,7 +55,7 @@ One dark instrument face, read from top to bottom. Colours carry meaning: **ambe
 
 - Ignition on and the automatic drive cycle: rpm, speed and gears move; the analyzer locks.
 - Change the rate: the analyzer loses the lock (one error frame), scans, and locks on the new rate; the ECUs lose each other for that time and the cluster lights its lamps.
-- 83.3k: the analyzer reports an unknown rate. Bus off: no traffic.
+- 83.3k or 33.3k: speeds outside the table, found by measuring the bit time in about 0.1 s. Bus off: no traffic, the measurement fails and the scan ends in "no traffic".
 - Kill the brakes ECU: gearbox in limp mode, ABS lamp. Babbling idiot: the other ECUs are starved off the bus.
 - Ignition off: the network goes to sleep after 2 s and the analyzer loses the lock on silence.
 

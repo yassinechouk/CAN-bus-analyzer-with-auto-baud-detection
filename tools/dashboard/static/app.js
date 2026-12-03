@@ -4,7 +4,7 @@
 
 const RATES = [10000, 20000, 50000, 100000, 125000, 250000, 500000, 800000, 1000000];
 const KEYS = [[50000, "50k"], [100000, "100k"], [125000, "125k"], [250000, "250k"], [500000, "500k"],
-              [1000000, "1M"], [83333, "83.3k ?", "alt gap"], [0, "OFF", "alt"]];
+              [1000000, "1M"], [83333, "83.3k", "alt gap"], [33333, "33.3k", "alt"], [0, "OFF", "alt"]];
 const LAMPS = [[1, "ENGINE"], [2, "ABS"], [4, "GEARBOX"], [8, "DOOR"], [16, "RPM"]];
 const ECUS = [["EMS", "Engine"], ["ABS", "Brakes"], ["TCU", "Gearbox"], ["BCM", "Body"], ["IPC", "Cluster"]];
 const WORD = {QUIET: "QUIET", REJECT: "ERROR", OK: "OK"};
@@ -41,7 +41,7 @@ for (const [rate, label, cls] of KEYS) {
   b.className = `key ${cls || ""}`;
   b.textContent = label;
   b.dataset.rate = rate;
-  b.title = rate === 83333 ? "83.3 kbit/s is not one of the 9 speeds the analyzer knows" : rate ? `${short(rate)}bit/s` : "Switch the bus off";
+  b.title = rate === 83333 || rate === 33333 ? "Not in the analyzer's table of 9 speeds: it is found by measuring the bit time" : rate ? `${short(rate)}bit/s` : "Switch the bus off";
   b.onclick = () => send({cmd: "bitrate", value: rate});
   $("keys").appendChild(b);
 }
@@ -120,8 +120,15 @@ function renderBus(s) {
   else if (a.state === "locked") {
     const m = lastChange && lastChange[1].match(/(\d+) error frame/);
     const extra = m ? ` · the last change cost ${m[1]} error frame${m[1] === "1" ? "" : "s"}` : "";
+    const ms = a.measure;
+    const measured = ms && ms.rate && Math.abs(ms.rate - a.locked_rate) <= a.locked_rate * 0.02;
+    const how = measured ? ` by measuring one bit = ${(ms.bit_ns / 1000).toFixed(3)} µs` : " by scanning";
+    const took = a.lock_ms < 1000 ? `${a.lock_ms} ms` : `${(a.lock_ms / 1000).toFixed(1)} s`;
     st.className = "status locked";
-    st.innerHTML = `<b>● Locked</b> · found in ${(a.lock_ms / 1000).toFixed(1)} s${extra}`;
+    st.innerHTML = `<b>● Locked</b> · found in ${took}${how}${extra}`;
+  } else if (a.state === "measuring") {
+    st.className = "status scan";
+    st.innerHTML = "<b>◌ Measuring</b>timing the edges on the bus";
   } else if (a.state === "scanning") {
     st.className = "status scan";
     st.innerHTML = `<b>◌ Searching</b>listening at ${a.current ? short(a.current) : "…"}`;
@@ -150,9 +157,24 @@ function renderBus(s) {
     el.className = `tick ${cls}`;
     el.querySelector("em").textContent = word;
   });
+  // a locked rate outside the table (e.g. 83.3k) sits between its neighbours, on a log scale
+  const ex = $("tick-extra");
+  let pos = needleAt === null ? null : (100 * needleAt) / (RATES.length - 1);
+  if (a.state === "locked" && !RATES.includes(a.locked_rate) && a.locked_rate) {
+    const r = a.locked_rate;
+    let i = RATES.findIndex((x) => x > r);
+    if (i <= 0) i = r < RATES[0] ? 1 : RATES.length - 1;
+    const f = i + Math.log(r / RATES[i]) / Math.log(RATES[i] / RATES[i - 1]);
+    pos = (100 * Math.max(0, Math.min(RATES.length - 1, f))) / (RATES.length - 1);
+    ex.hidden = false;
+    ex.style.left = `${pos}%`;
+    ex.querySelector("b").textContent = short(r);
+  } else {
+    ex.hidden = true;
+  }
   const nd = $("needle");
-  nd.classList.toggle("park", needleAt === null);
-  if (needleAt !== null) nd.style.left = `${(100 * needleAt) / (RATES.length - 1)}%`;
+  nd.classList.toggle("park", pos === null);
+  if (pos !== null) nd.style.left = `${pos}%`;
 
   document.querySelectorAll(".key").forEach((k) => {
     k.classList.toggle("on", bus !== null && +k.dataset.rate === bus);

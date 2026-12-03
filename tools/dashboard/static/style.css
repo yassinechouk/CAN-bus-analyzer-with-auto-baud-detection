@@ -59,6 +59,9 @@ h4 { font: 600 12px var(--sans); letter-spacing: .24em; text-transform: uppercas
 .tick.testing b, .tick.testing em { color: var(--amber); } .tick.testing em { animation: blink 1s steps(2) infinite; }
 .tick.LOCKED { background: var(--amber); height: 22px; }
 .tick.LOCKED b { color: var(--amber); font-size: 15px; } .tick.LOCKED em { color: var(--amber); }
+.tick.extra { z-index: 1; }
+.tick.extra b { top: -38px; }
+.tick.extra em { top: -20px; }
 .needle { position: absolute; top: -20px; width: 2px; height: 44px; margin-left: -1px; left: 0; background: var(--amber);
           box-shadow: 0 0 14px var(--amber); transition: left .45s cubic-bezier(.3,.7,.3,1), opacity .3s; }
 .needle.park { opacity: .25; box-shadow: none; }

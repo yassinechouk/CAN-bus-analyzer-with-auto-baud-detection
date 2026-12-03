@@ -62,3 +62,76 @@ uint32_t bit_timing_sample_point_permille(const bit_timing_t *bt)
   /* Multiply before dividing, otherwise integer division would round 14/16 down to 0. */
   return (1000U * (1U + bt->bs1_tq)) / tq_per_bit;
 }
+
+const bit_timing_t *bit_timing_nearest(uint32_t rate, uint32_t tol_permille)
+{
+  const bit_timing_t *best = NULL;
+  uint64_t best_diff = 0;
+
+  for (size_t i = 0; i < bit_timing_count(); i++)
+  {
+    const bit_timing_t *bt = bit_timing_get(i);
+    uint64_t diff = (bt->bitrate > rate) ? bt->bitrate - rate : rate - bt->bitrate;
+    if (diff * 1000U <= (uint64_t)bt->bitrate * tol_permille && (best == NULL || diff < best_diff))
+    {
+      best = bt;
+      best_diff = diff;
+    }
+  }
+  return best;
+}
+
+int bit_timing_compute(uint32_t can_clock_hz, uint32_t rate, bit_timing_t *out)
+{
+  int found = 0;
+  uint64_t best_err = 0;
+  uint32_t best_dist = 0;
+
+  if (rate == 0U)
+  {
+    return -1;
+  }
+  /* Try every bit length from 8 to 25 quanta; keep the smallest rate error, then the length
+   * closest to 16 quanta (the table's choice). */
+  for (uint32_t n = 8U; n <= 25U; n++)
+  {
+    uint64_t presc = ((uint64_t)can_clock_hz + (uint64_t)rate * n / 2U) / ((uint64_t)rate * n);
+    if (presc < 1U || presc > 1024U)
+    {
+      continue;
+    }
+    /* sample point near 87.5 %: BS2 = N / 8 rounded, at least what BS1 <= 16 needs */
+    uint32_t bs2 = (n + 4U) / 8U;
+    if (n > 17U + bs2)
+    {
+      bs2 = n - 17U;
+    }
+    uint32_t bs1 = n - 1U - bs2;
+    if (bs2 < 1U || bs2 > 8U || bs1 < 1U || bs1 > 16U)
+    {
+      continue;
+    }
+    bit_timing_t cand = {0U, (uint16_t)presc, (uint8_t)bs1, (uint8_t)bs2, 1U};
+    uint32_t sp = bit_timing_sample_point_permille(&cand);
+    if (sp < 800U || sp > 900U)
+    {
+      continue;
+    }
+    uint32_t actual = bit_timing_actual_bitrate(&cand, can_clock_hz);
+    uint64_t err = (actual > rate) ? actual - rate : rate - actual;
+    uint32_t dist = (n > 16U) ? n - 16U : 16U - n;
+    if (!found || err < best_err || (err == best_err && dist < best_dist))
+    {
+      cand.bitrate = actual;
+      *out = cand;
+      best_err = err;
+      best_dist = dist;
+      found = 1;
+    }
+  }
+  if (!found || best_err * 100U > rate)
+  {
+    return -1;  /* nothing within 1 % */
+  }
+  return 0;
+}

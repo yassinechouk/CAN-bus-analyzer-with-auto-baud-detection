@@ -31,6 +31,11 @@ class ParseTest(unittest.TestCase):
                          {"k": "H", "rx_total": 60155, "fifo_ovr": 0, "ring_drop": 15815, "link_drop": 32008,
                           "rec": 0, "tec": 0})
 
+    def test_measure_line(self):
+        self.assertEqual(parse("M 2000 500000 256"), {"k": "M", "bit_ns": 2000, "rate": 500000, "edges": 256})
+        self.assertEqual(parse("M 0 0 5")["rate"], 0)
+        self.assertIsNone(parse("M 2000 500000"))
+
     def test_garbage(self):
         for bad in ("", "F 12 0C0", "F x 0C0 8 00", "S 1 MAYBE 0 -", "H 1 2 3", "Q", "F 1 0C0 9 00", "F 1 0C0 2 0"):
             self.assertIsNone(parse(bad), bad)
@@ -57,7 +62,8 @@ class AnalyzerStateTest(unittest.TestCase):
         a = AnalyzerState()
         self.feed(a, "S 10000 QUIET 500 -", "S 500000 OK 1 3", "L 500000 10", "U errors 1")
         s = a.snapshot()
-        self.assertEqual((s["state"], s["current"], s["locked_rate"]), ("scanning", 10000, None))
+        # the analyzer measures the bit time first: no candidate rate yet
+        self.assertEqual((s["state"], s["current"], s["locked_rate"]), ("measuring", None, None))
         self.assertEqual(s["cells"]["10000"]["result"], None, "cells must be cleared for the new scan")
 
     def test_new_cycle_clears_cells(self):
@@ -75,6 +81,20 @@ class AnalyzerStateTest(unittest.TestCase):
         s = a.snapshot()
         self.assertEqual(s["state"], "unknown_rate")
         self.assertTrue(any("unknown" in e[1].lower() for e in s["events"]))
+
+    def test_measure_then_lock(self):
+        a = AnalyzerState()
+        self.feed(a, "M 12000 83333 140", "S 83333 OK 1 3", "L 83333 160")
+        s = a.snapshot()
+        self.assertEqual((s["state"], s["locked_rate"]), ("locked", 83333))
+        self.assertEqual(s["measure"], {"rate": 83333, "bit_ns": 12000, "edges": 140})
+        self.assertTrue(any("measured" in e[1].lower() and "83.3 kbit/s" in e[1] for e in s["events"]))
+
+    def test_failed_measure_event(self):
+        a = AnalyzerState()
+        self.feed(a, "M 0 0 3")
+        self.assertEqual(a.snapshot()["measure"]["rate"], 0)
+        self.assertTrue(any("could not measure" in e[1].lower() for e in a.snapshot()["events"]))
 
     def test_health(self):
         a = AnalyzerState()

@@ -101,6 +101,13 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan)
   }
 }
 
+void can_hw_stop(void)
+{
+  (void)HAL_CAN_Stop(&hcan1);
+  (void)HAL_CAN_DeInit(&hcan1);  /* MspDeInit: CAN clock off, PB8/PB9 released, RX IRQ off */
+  epoch++;                       /* frames still queued belong to the stopped controller */
+}
+
 uint32_t can_hw_epoch(void)
 {
   return epoch;
