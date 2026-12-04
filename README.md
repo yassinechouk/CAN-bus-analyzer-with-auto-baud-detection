@@ -16,6 +16,8 @@ The Raspberry Pi simulates a small car network (engine, brakes, gearbox, body, c
 
 ![700k asked, 666 666 on the wire, 666 667 measured](docs/img/set-speed.png)
 
+**Bench ACK or real-bus build?** "Frames caught" compares the analyzer with the frames the Pi confirms it sent. The Pi confirms a frame only when another node acknowledges it, and on this bench the analyzer is the only other node. With the bench ACK build (`APP_BENCH_ACK 1`) the analyzer acknowledges once locked: every frame is compared, as above. With the default real-bus build it only listens. The Pi then gets no ACK, confirms nothing and repeats the same frame without end. The analyzer still measures the speed and sees every repeat, so the page shows "Frames seen" and "no comparison in REAL_BUS mode" instead of a comparison. This is expected and not a fault. On a real network the other nodes acknowledge.
+
 **When there is nothing to measure,** it falls back to scanning its 9 speeds slowest first. Here the scan locked on 1M: 500k and 800k were rejected at the first bus error, 1M locked after 3 clean frames, 3.0 s in total; every frame sent since was caught.
 
 ![Auto-baud scan locked at 1 Mbit/s](docs/img/scan-locked.png)

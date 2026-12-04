@@ -49,6 +49,9 @@ h4 { font: 600 12px var(--sans); letter-spacing: .24em; text-transform: uppercas
 .caught .bar i { display: block; height: 100%; width: 0; background: var(--green); box-shadow: 0 0 10px var(--green); transition: width .4s; }
 .caught.bad .bar i { background: var(--red); box-shadow: 0 0 10px var(--red); }
 .caught .s { font-size: 13px; color: var(--dim); }
+.caught.noack .n { color: var(--soft); }
+.caught.noack .s { line-height: 1.5; }
+.caught.noack .s b { color: var(--amber); font-weight: 500; }
 
 .dial { position: relative; height: 70px; margin: 44px 18px 0; border-top: 1px solid #2a3542; }
 .tick { position: absolute; top: 0; width: 1px; height: 12px; background: #3c4a5a; transition: height .3s, background .3s; }

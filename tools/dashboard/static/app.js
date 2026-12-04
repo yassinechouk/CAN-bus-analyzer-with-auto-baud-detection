@@ -217,13 +217,30 @@ function renderBus(s) {
   else { st.className = "status"; st.innerHTML = "<b>Waiting</b>for the analyzer"; }
 
   const t = s.compare.total;
-  const lost = t.missed_locked + t.unexpected;
-  $("caught-n").textContent = num(t.matched);
-  $("caught-of").textContent = ` / ${num(t.truth)}`;
-  $("caught-bar").style.width = `${t.truth ? Math.min(100, (100 * t.matched) / t.truth) : 0}%`;
-  $("caught-n").closest(".caught").classList.toggle("bad", lost > 0);
-  $("caught-n").closest(".caught").classList.toggle("idle", !t.truth && !lost);
-  $("caught-s").textContent = `${num(t.missed_locked)} missed · ${num(t.unexpected)} extra · ${num(s.fps.seen)} frames/s`;
+  // No comparison possible when nobody acknowledges the Pi: the REAL_BUS build stays silent, so
+  // the Pi never gets an ACK, confirms no frame sent (truth 0) and repeats its frame without end;
+  // the analyzer still sees every repeat. Not a fault: say so instead of a red 0 / 0.
+  // Mode from the B line, or (dashboard started after the analyzer's boot) from that pattern.
+  const noAck = a.mode === "REAL_BUS" || (!a.mode && !t.truth && t.unexpected > 0);
+  const box = $("caught-n").closest(".caught");
+  const lost = noAck ? 0 : t.missed_locked + t.unexpected;
+  box.querySelector(".lbl").textContent = noAck ? "Frames seen" : "Frames caught";
+  box.classList.toggle("noack", noAck);
+  box.classList.toggle("bad", lost > 0);
+  box.classList.toggle("idle", !noAck && !t.truth && !lost);
+  if (noAck) {
+    $("caught-n").textContent = num(a.frames);
+    $("caught-of").textContent = "";
+    $("caught-bar").style.width = "0%";
+    $("caught-s").innerHTML = `${num(s.fps.seen)} frames/s · <b>no comparison in REAL_BUS mode</b><br>`
+      + "the analyzer only listens, so nobody acknowledges the Pi:<br>"
+      + "it confirms no frame sent and repeats the same one. Not a fault.";
+  } else {
+    $("caught-n").textContent = num(t.matched);
+    $("caught-of").textContent = ` / ${num(t.truth)}`;
+    $("caught-bar").style.width = `${t.truth ? Math.min(100, (100 * t.matched) / t.truth) : 0}%`;
+    $("caught-s").textContent = `${num(t.missed_locked)} missed · ${num(t.unexpected)} extra · ${num(s.fps.seen)} frames/s`;
+  }
 
   // dial
   let needleAt = null;
