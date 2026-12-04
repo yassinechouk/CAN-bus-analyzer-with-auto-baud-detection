@@ -1,5 +1,9 @@
 # Standalone CAN bus analyzer with auto-baud detection
 
+![The bench: NUCLEO-L476RG with its CAN transceiver on the left, Raspberry Pi 5 with the CAN HAT on the right, joined by a twisted pair](docs/img/bench.jpg)
+
+*The prototype. Left: the analyzer, a NUCLEO-L476RG wired to an SN65HVD230 transceiver (blue board). Right: the second node, a Raspberry Pi 5 with the Waveshare CAN HAT. The CAN bus between them is the orange and yellow twisted pair (CANH, CANL). The USB cable carries the analyzer's output to the PC; the yellow Ethernet cable links the Pi to the PC for the dashboard.*
+
 A passive CAN analyzer on an STM32L476RG (NUCLEO-L476RG) that finds the bus bit rate by itself and captures frames with microsecond timestamps. It listens in silent mode while it scans, so it never disturbs the bus, and every frame it cannot keep up with is counted, never lost silently.
 
 **Status:** firmware complete and measured on the bench (project A). An ECU network simulation on the Raspberry Pi (project B) and a live dashboard that checks the analyzer against the bus truth (project C) are working: see [docs/DASHBOARD.md](docs/DASHBOARD.md).
@@ -53,10 +57,6 @@ The Raspberry Pi simulates a small car network (engine, brakes, gearbox, body, c
 | Host tests | 609 checks in C (firmware logic), 62 tests in Python (simulator, dashboard), 0 failures |
 
 ## Hardware
-
-![The bench: NUCLEO-L476RG with its CAN transceiver on the left, Raspberry Pi 5 with the CAN HAT on the right, joined by a twisted pair](docs/img/bench.jpg)
-
-Left: the analyzer, a NUCLEO-L476RG wired to an SN65HVD230 transceiver (blue board). Right: the second node, a Raspberry Pi 5 with the Waveshare CAN HAT. The CAN bus between them is the orange and yellow twisted pair (CANH, CANL). The USB cable carries the analyzer's output to the PC; the yellow Ethernet cable links the Pi to the PC for the dashboard.
 
 - NUCLEO-L476RG with an SN65HVD230 transceiver on CAN1 (PB8 = RX, PB9 = TX). System clock 80 MHz from the ST-LINK's 8 MHz MCO (HSE bypass), not the internal RC oscillator.
 - Second node: Raspberry Pi 5 with a Waveshare RS485 CAN HAT (MCP2515, 12 MHz crystal), SocketCAN `can0`.
