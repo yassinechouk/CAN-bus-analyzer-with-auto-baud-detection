@@ -2,7 +2,6 @@
  * app: analyzer main loop. Takes frames from the ring buffer, feeds autobaud, queues the host
  * link lines (events, frames, and one health line per second).
  */
-#include "main.h"
 #include "app.h"
 #include "autobaud.h"
 #include "can_hw.h"
@@ -12,6 +11,11 @@
 #include "timebase.h"
 
 #define HEALTH_PERIOD_US 1000000U  /* one H line per second */
+/* Frames taken from the ring buffer per pass of the main loop. Without a limit, a flood (a lone
+ * node repeating an unacknowledged frame back to back) refills the ring faster than the loop
+ * empties it, and the loop never reaches the UART pump, the health line or the lock
+ * supervision (MEASUREMENTS.md C13). 16 frames are about 600 bytes: one pass stays short. */
+#define FRAMES_PER_PASS 16U
 
 static uint32_t rx_total;         /* frames taken from the ring buffer since boot */
 static uint64_t next_health_us;
@@ -78,10 +82,13 @@ void app_loop(void)
 {
   rx_item_t it;
   char line[64];
+  uint32_t n = 0;
 
-  /* Frames were stamped by the RX interrupt; convert the stamp here, in the main loop. */
-  while (ringbuf_pop(&it))
+  /* Frames were stamped by the RX interrupt; convert the stamp here, in the main loop.
+   * At most FRAMES_PER_PASS per pass; the rest wait in the ring for the next pass. */
+  while (n < FRAMES_PER_PASS && ringbuf_pop(&it))
   {
+    n++;
     uint64_t t = timebase_extend_us(it.cycles);
     rx_total++;
     autobaud_on_frame(&it.f, it.epoch, t);
