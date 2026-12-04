@@ -24,9 +24,10 @@
   <!-- ============ THE BUS ============ -->
   <section class="bus">
     <div class="hero">
-      <div>
-        <div class="lbl">Bus speed</div>
-        <div class="rate"><span id="rate-num">—</span><small id="rate-unit"></small></div>
+      <div class="measured">
+        <div class="lbl">Measured by the analyzer (STM32)</div>
+        <div class="rate"><span id="meas-num">—</span><small>bit/s</small></div>
+        <div class="meas-detail" id="meas-detail">—</div>
         <div class="status" id="status"><b>Waiting</b> for the analyzer</div>
       </div>
       <div class="caught">
@@ -42,9 +43,23 @@
       <div class="needle" id="needle"></div>
     </div>
 
-    <div class="keys">
-      <span class="lbl">Set the bus speed</span>
-      <div class="keyrow" id="keys"></div>
+    <div class="setzone">
+      <div>
+        <div class="lbl">Set the bus speed (on the Pi)</div>
+        <form class="set-form" id="set-form" autocomplete="off">
+          <input id="set-input" type="text" inputmode="numeric" placeholder="e.g. 250000" aria-label="Bus speed in bit/s">
+          <span class="unit">bit/s</span>
+          <button type="submit" class="key on" id="set-apply">Apply</button>
+        </form>
+        <div class="range">Allowed: <b>5 000</b> to <b>1 000 000</b> bit/s, or OFF. The Pi's CAN chip makes the nearest speed it can.</div>
+        <div class="set-msg" id="set-msg"></div>
+        <div class="keys"><span class="lbl">Quick</span><div class="keyrow" id="keys"></div></div>
+      </div>
+      <div class="pi-real">
+        <div class="lbl">The Pi really runs</div>
+        <div class="pi-num"><span id="pi-num">—</span><small>bit/s</small></div>
+        <div class="diff" id="diff">—</div>
+      </div>
     </div>
   </section>
 

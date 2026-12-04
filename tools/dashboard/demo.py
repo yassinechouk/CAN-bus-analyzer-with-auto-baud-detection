@@ -15,6 +15,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "pi"))
+from ecusim.iplink import check_rate  # noqa: E402
 from ecusim.model import Network  # noqa: E402
 from stm_protocol import RATES  # noqa: E402
 
@@ -61,6 +62,10 @@ class DemoBench:
             c = cmd.get("cmd")
             if c == "bitrate":
                 rate = int(cmd["value"])
+                bad = check_rate(rate)
+                if bad:
+                    self.on_pi({"type": "log", "msg": bad})
+                    return True
                 self.bitrate = rate
                 self.on_pi({"type": "log", "msg": f"bus at {rate} bit/s" if rate else "bus off"})
             elif c == "input":
@@ -108,7 +113,7 @@ class DemoBench:
         if t >= self.next_state:
             self.next_state = t + STATE_S
             s = self.net.snapshot()
-            s.update({"type": "state", "bitrate": self.bitrate, "tx_ok": self.tx_ok,
+            s.update({"type": "state", "bitrate": self.bitrate, "bitrate_actual": self.bitrate, "tx_ok": self.tx_ok,
                       "tx_dropped": self.tx_dropped, "echoed": self.echoed})
             self.on_pi(s)
         if t >= self.next_health:

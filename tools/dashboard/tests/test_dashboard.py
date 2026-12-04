@@ -4,7 +4,7 @@ Run from tools/dashboard:  python -m unittest discover -s tests -v
 """
 import unittest
 
-from stm_protocol import parse, AnalyzerState
+from stm_protocol import parse, AnalyzerState, LineSplitter
 from compare import Comparator
 
 
@@ -89,6 +89,11 @@ class AnalyzerStateTest(unittest.TestCase):
         self.assertEqual((s["state"], s["locked_rate"]), ("locked", 83333))
         self.assertEqual(s["measure"], {"rate": 83333, "bit_ns": 12000, "edges": 140})
         self.assertTrue(any("measured" in e[1].lower() and "83.3 kbit/s" in e[1] for e in s["events"]))
+
+    def test_lost_lock_forgets_old_measure(self):
+        a = AnalyzerState()
+        self.feed(a, "M 2000 500000 256", "S 500000 OK 1 3", "L 500000 5", "U errors 1")
+        self.assertIsNone(a.snapshot()["measure"], "a measurement of the old speed must not show as current")
 
     def test_failed_measure_event(self):
         a = AnalyzerState()
@@ -179,6 +184,29 @@ class CompareTest(unittest.TestCase):
         c.truth(0x0C0, "01", 0.0, locked=True)
         c.reset()
         self.assertEqual(c.stats()["total"]["truth"], 0)
+
+
+class LineSplitterTest(unittest.TestCase):
+    """The serial reader takes bytes in bulk chunks (one byte per call lost data at 100 kB/s)."""
+
+    def test_lines_cut_across_chunks(self):
+        s = LineSplitter()
+        self.assertEqual(s.feed(b"F 1 0C0 1 0"), [])
+        self.assertEqual(s.feed(b"1\r\nN\r\nL 5000"), ["F 1 0C0 1 01", "N"])
+        self.assertEqual(s.feed(b"00 3\r\n"), ["L 500000 3"])
+
+    def test_cr_lf_cut_between_chunks(self):
+        s = LineSplitter()
+        self.assertEqual(s.feed(b"X\r"), [])
+        self.assertEqual(s.feed(b"\nN\r\n"), ["X", "N"])
+
+    def test_garbage_bytes_never_raise(self):
+        self.assertEqual(LineSplitter().feed(b"\xff\xfeH\r\n"), ["��H"])
+
+    def test_runaway_line_is_dropped(self):
+        s = LineSplitter()
+        s.feed(b"A" * 5000)              # no end of line: noise, not a line
+        self.assertEqual(s.feed(b"\r\nN\r\n"), ["", "N"])
 
 
 if __name__ == "__main__":

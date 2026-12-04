@@ -42,7 +42,11 @@ for (const [rate, label, cls] of KEYS) {
   b.textContent = label;
   b.dataset.rate = rate;
   b.title = rate === 83333 || rate === 33333 ? "Not in the analyzer's table of 9 speeds: it is found by measuring the bit time" : rate ? `${short(rate)}bit/s` : "Switch the bus off";
-  b.onclick = () => send({cmd: "bitrate", value: rate});
+  b.onclick = () => {
+    send({cmd: "bitrate", value: rate});
+    $("set-input").value = rate ? rate : "off";
+    $("set-msg").textContent = "";
+  };
   $("keys").appendChild(b);
 }
 
@@ -62,6 +66,32 @@ document.querySelectorAll(".door").forEach((d) => {
   d.onclick = () => input("doors", (snap?.pi?.inputs?.doors || 0) ^ (1 << +d.dataset.door));
 });
 $("reset").onclick = () => send({cmd: "reset_compare"});
+
+// Free speed entry: "83333", "83.3k", "1M", "off". Checked here, and again on the Pi.
+const RATE_MIN = 5000;
+const RATE_MAX = 1000000;
+function parseRate(text) {
+  const t = text.trim().toLowerCase().replace(/[\s_]/g, "").replace(",", ".");
+  if (t === "off" || t === "0") return 0;
+  const m = t.match(/^(\d+(?:\.\d+)?)(k|m)?(bit\/s|bps)?$/);
+  if (!m) return null;
+  return Math.round(parseFloat(m[1]) * (m[2] === "k" ? 1e3 : m[2] === "m" ? 1e6 : 1));
+}
+$("set-form").onsubmit = (ev) => {
+  ev.preventDefault();
+  const v = parseRate($("set-input").value);
+  const msg = $("set-msg");
+  const bad = v === null || (v !== 0 && (v < RATE_MIN || v > RATE_MAX));
+  $("set-input").classList.toggle("bad", bad);
+  msg.classList.toggle("bad", bad);
+  if (bad) {
+    msg.textContent = v === null ? "Type a number, e.g. 250000, 83.3k or 1M" : `${num(v)} bit/s is out of range: 5 000 to 1 000 000 bit/s`;
+    return;
+  }
+  send({cmd: "bitrate", value: v});
+  msg.textContent = v ? `Sent ${num(v)} bit/s to the Pi` : "Bus switched off";
+};
+$("set-input").oninput = () => { $("set-input").classList.remove("bad"); $("set-msg").classList.remove("bad"); $("set-msg").textContent = ""; };
 
 // Continuous controls send at most every 80 ms.
 const lastSent = {};
@@ -106,13 +136,64 @@ function renderHeader(s) {
   $("t-mode").textContent = !s.links.serial ? "" : a.mode ? `${a.mode.replace("_", " ")} · FW ${a.version}` : "MODE ? · reset the analyzer to see it";
 }
 
+const took = (ms) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
+
+// Frames lost inside the analyzer per second (FIFO + ring + link), from its health counters,
+// over the last 2 s. Why: "capturing every frame" must never be shown while it is losing some
+// (a lone node nobody acknowledges floods a 1 Mbit/s bus, MEASUREMENTS.md C13).
+let lossMark = null;
+function lossRate(h) {
+  if (!h) return 0;
+  const total = h.fifo_ovr + h.ring_drop + h.link_drop;
+  const now = Date.now();
+  if (!lossMark || total < lossMark.total) lossMark = { total, t: now, rate: 0 };  // reboot: counters at 0
+  else if (now - lossMark.t >= 2000) {
+    lossMark = { total, t: now, rate: ((total - lossMark.total) * 1000) / (now - lossMark.t) };
+  }
+  return lossMark.rate;
+}
+
 function renderBus(s) {
   const a = s.analyzer;
-  const bus = s.pi ? s.pi.bitrate : null;
-  const [n, u] = rateParts(bus);
-  $("rate-num").textContent = n;
-  $("rate-unit").textContent = u;
-  $("rate-num").parentElement.classList.toggle("off", !bus);
+  const bus = s.pi ? s.pi.bitrate : null;                                  // what was asked
+  const real = s.pi ? (s.pi.bitrate_actual ?? s.pi.bitrate) : null;       // what the chip makes
+  const locked = a.state === "locked";
+
+  // ---- zone 1: the speed measured by the analyzer
+  const ms = a.measure;
+  let mval = null;
+  let detail = "—";
+  if (ms && ms.rate) {
+    mval = ms.rate;
+    detail = `one bit = <b>${(ms.bit_ns / 1000).toFixed(3)} µs</b> · ${ms.edges} edges timed`
+      + (locked ? ` · locked in <b>${took(a.lock_ms)}</b>` : " · confirming…");
+  } else if (locked) {
+    mval = a.locked_rate;
+    detail = `found by scanning its 9 speeds in <b>${took(a.lock_ms)}</b> (nothing to measure)`;
+  } else if (ms) {
+    detail = `could not measure (${ms.edges} edges): scanning instead`;
+  } else if (a.state === "measuring") {
+    detail = "timing the edges on the bus…";
+  }
+  $("meas-num").textContent = mval ? num(mval) : "—";
+  $("meas-num").parentElement.classList.toggle("off", !mval);
+  $("meas-detail").innerHTML = detail;
+
+  // ---- zone 2: what the Pi really runs, and how far the measurement is from it
+  $("pi-num").textContent = real === null ? "—" : real ? num(real) : "OFF";
+  $("pi-num").parentElement.classList.toggle("off", !real);
+  let diff = "—";
+  if (mval && real) {
+    const d = mval - real;
+    const pct = (100 * d) / real;
+    const sign = d >= 0 ? "+" : "−";
+    diff = `measured − real: <b class="${Math.abs(pct) > 0.5 ? "far" : ""}">${sign}${num(Math.abs(d))} bit/s `
+      + `(${sign}${Math.abs(pct).toFixed(3)} %)</b>`;
+  } else if (real) {
+    diff = "waiting for the analyzer's measurement";
+  }
+  if (real && bus && real !== bus) diff += `<br>you asked ${num(bus)} bit/s: the nearest the chip can make`;
+  $("diff").innerHTML = diff;
 
   const st = $("status");
   const lastChange = s.story.find((e) => e[1].startsWith("Analyzer lost the lock"));
@@ -120,12 +201,11 @@ function renderBus(s) {
   else if (a.state === "locked") {
     const m = lastChange && lastChange[1].match(/(\d+) error frame/);
     const extra = m ? ` · the last change cost ${m[1]} error frame${m[1] === "1" ? "" : "s"}` : "";
-    const ms = a.measure;
-    const measured = ms && ms.rate && Math.abs(ms.rate - a.locked_rate) <= a.locked_rate * 0.02;
-    const how = measured ? ` by measuring one bit = ${(ms.bit_ns / 1000).toFixed(3)} µs` : " by scanning";
-    const took = a.lock_ms < 1000 ? `${a.lock_ms} ms` : `${(a.lock_ms / 1000).toFixed(1)} s`;
-    st.className = "status locked";
-    st.innerHTML = `<b>● Locked</b> · found in ${took}${how}${extra}`;
+    const lost = lossRate(a.health);
+    st.className = lost ? "status locked losing" : "status locked";
+    st.innerHTML = lost
+      ? `<b>● Locked</b> · <em>losing ${num(Math.round(lost))} frames/s</em>: more traffic than the analyzer can take${extra}`
+      : `<b>● Locked</b> · capturing every frame${extra}`;
   } else if (a.state === "measuring") {
     st.className = "status scan";
     st.innerHTML = "<b>◌ Measuring</b>timing the edges on the bus";
@@ -176,10 +256,11 @@ function renderBus(s) {
   nd.classList.toggle("park", pos === null);
   if (pos !== null) nd.style.left = `${pos}%`;
 
-  document.querySelectorAll(".key").forEach((k) => {
+  document.querySelectorAll("#keys .key").forEach((k) => {
     k.classList.toggle("on", bus !== null && +k.dataset.rate === bus);
     k.disabled = !piReady;
   });
+  $("set-input").disabled = $("set-apply").disabled = !piReady;
 }
 
 function setArc(id, value, max, hotFrom) {

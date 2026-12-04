@@ -42,7 +42,8 @@ One dark instrument face, read from top to bottom. Colours carry meaning: **ambe
 
 | Zone | What it shows |
 |---|---|
-| The bus | The bus speed set on the Pi (large), the analyzer's state (locked / searching / no traffic / unknown speed) and "frames caught" against the frames really sent. The tuning dial: the needle sweeps the 9 speeds during a scan; under each speed, what the analyzer found there (QUIET, ERROR, LOCKED). The keys under it change the bus speed (83.3k and 33.3k are not among the 9 table speeds: the analyzer finds them by measuring the bit time and the dial shows a MEASURED marker where they fall; OFF switches the bus off). |
+| The bus | **Measured by the analyzer** (large): the speed the STM32 found by timing the bit, with the bit time, the number of edges and the lock time; its state (locked / measuring / searching / no traffic / unknown speed); "frames caught" against the frames really sent. The tuning dial: during a scan the needle sweeps the 9 table speeds and shows what the analyzer found at each one (QUIET, ERROR, LOCKED). A measured speed outside the table gets a MEASURED marker. |
+| Set the speed | **Set the bus speed (on the Pi)**: type any speed and Apply. Allowed: **5 000 to 1 000 000 bit/s**, or OFF. Accepted forms: `250000`, `250 000`, `83.3k`, `1M`, `off`. Quick keys fill the field for the usual speeds. **The Pi really runs**: the speed its MCP2515 actually makes. It rounds to what its 6 MHz CAN clock can divide, so a request of 700 000 gives 666 666. Next to it: measured − real, in bit/s and %, green within 0.5 %. |
 | The car | Rpm and speed gauges, gear, coolant, the cluster's warning lamps, and the five ECUs with their state (awake, asleep, killed, limp...) and a KILL / REVIVE button. Driver and faults: ignition, automatic drive, throttle and brake pedals (drag them), doors (click them on the car), impossible rpm, babbling node, extra load. |
 | The capture | The analyzer's own counters (FIFO overruns, ring and link drops, REC, TEC, bad lines) and "what happened": analyzer events, Pi messages and your actions in plain sentences. |
 | Folded | Frames side by side (on the bus / caught by the analyzer) and the per-message check with recent losses and "reset the counters". |
@@ -55,13 +56,14 @@ One dark instrument face, read from top to bottom. Colours carry meaning: **ambe
 
 - Ignition on and the automatic drive cycle: rpm, speed and gears move; the analyzer locks.
 - Change the rate: the analyzer loses the lock (one error frame), scans, and locks on the new rate; the ECUs lose each other for that time and the cluster lights its lamps.
-- 83.3k or 33.3k: speeds outside the table, found by measuring the bit time in about 0.1 s. Bus off: no traffic, the measurement fails and the scan ends in "no traffic".
+- Any speed from 5 000 to 1 000 000 bit/s, e.g. 47619 or 700k. The analyzer measures what is really on the wire (666 667 for a 700k request, because the Pi's chip makes 666 666) and locks in a few ms to about 0.4 s (MEASUREMENTS.md C13). Bus off: no traffic, the measurement fails and the scan ends in "no traffic".
+- Real-bus build (`APP_BENCH_ACK 0`): the speed zones work the same way. Nobody acknowledges the Pi, so it sends no "truth" and "frames caught" stays at 0 / 0. At 1 Mbit/s and 666k its non-stop repeats are more than the Debug build can take; the status line then shows "losing N frames/s".
 - Kill the brakes ECU: gearbox in limp mode, ABS lamp. Babbling idiot: the other ECUs are starved off the bus.
 - Ignition off: the network goes to sleep after 2 s and the analyzer loses the lock on silence.
 
 ## Tests
 
 ```
-cd tools\pi;        python -m unittest discover -s tests     # ECU model, 19 tests
-cd tools\dashboard; python -m unittest discover -s tests     # parser, scan tracker, comparison, 18 tests
+cd tools\pi;        python -m unittest discover -s tests     # ECU model, bit rate range, 22 tests
+cd tools\dashboard; python -m unittest discover -s tests     # parser, line splitter, scan tracker, comparison, demo, 40 tests
 ```

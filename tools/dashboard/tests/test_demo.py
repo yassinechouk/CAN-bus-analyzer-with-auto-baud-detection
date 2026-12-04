@@ -120,6 +120,24 @@ class DemoTest(unittest.TestCase):
         r.run(6.0)  # ignition never switched on: the network sleeps
         self.assertIn("N", [line for _, line in r.lines])
 
+    def test_bitrate_out_of_range_refused(self):
+        r = Rig()
+        r.cmd(cmd="bitrate", value=2000000)
+        r.run(0.5)
+        logs = [o["msg"] for o in r.pi if o["type"] == "log"]
+        self.assertTrue(any("outside the allowed range" in m for m in logs), logs)
+        state = [o for o in r.pi if o["type"] == "state"][-1]
+        self.assertEqual((state["bitrate"], state["bitrate_actual"]), (500000, 500000))
+
+    def test_any_rate_in_range(self):
+        r = Rig()
+        r.cmd(cmd="input", key="ignition", value=1)
+        r.cmd(cmd="bitrate", value=47619)
+        r.run(3.0)
+        self.assertTrue(any(line.startswith("L 47619 ") for _, line in r.lines))
+        state = [o for o in r.pi if o["type"] == "state"][-1]
+        self.assertEqual(state["bitrate_actual"], 47619)
+
     def test_babble_starves_others(self):
         r = Rig()
         r.cmd(cmd="input", key="ignition", value=1)

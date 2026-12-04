@@ -12,6 +12,10 @@ The Raspberry Pi simulates a small car network (engine, brakes, gearbox, body, c
 
 ![Bit time measured: 83.3 kbit/s locked in 47 ms](docs/img/measured.png)
 
+**Any speed, set by hand:** type a speed (allowed: 5 000 to 1 000 000 bit/s) and the Pi runs the nearest one its CAN chip can make. Here 700 000 was asked; the chip makes 666 666; the analyzer measured 666 667 bit/s (one bit = 1.500 µs) and locked in 6 ms. The measurement shows what is really on the wire, not what was asked.
+
+![700k asked, 666 666 on the wire, 666 667 measured](docs/img/set-speed.png)
+
 **When there is nothing to measure,** it falls back to scanning its 9 speeds slowest first. Here the scan locked on 1M: 500k and 800k were rejected at the first bus error, 1M locked after 3 clean frames, 3.0 s in total; every frame sent since was caught.
 
 ![Auto-baud scan locked at 1 Mbit/s](docs/img/scan-locked.png)
@@ -41,9 +45,10 @@ The Raspberry Pi simulates a small car network (engine, brakes, gearbox, body, c
 | Wrong measurement | never locked: confirmed with 3 clean frames first, else measured again, then scan |
 | Bus off | `N` (no traffic) |
 | Maximum load, 500k, bench ACK | 20,080 frames sent by the Pi, 20,080 captured, 0 drops |
-| 1M flood (unacknowledged repeats) | 0 FIFO overruns; ring and link drops counted in `H` |
+| Real-bus mode, 14 rates from 10k to 1M (incl. 47 619, 62 500, 666 666) | all locked by measurement, within 0.02 % of the Pi's real rate, 3 ms to 0.4 s |
+| 1M flood (unacknowledged repeats) | 0 FIFO overruns; the Debug build takes about 2 800 frames/s, the rest counted as ring drops in `H` and shown on the dashboard |
 | Rate change in bench ACK mode | 1 error frame, then the new rate is found again |
-| Host tests | 603 checks in C (firmware logic), 52 tests in Python (simulator, dashboard), 0 failures |
+| Host tests | 609 checks in C (firmware logic), 62 tests in Python (simulator, dashboard), 0 failures |
 
 ## Hardware
 

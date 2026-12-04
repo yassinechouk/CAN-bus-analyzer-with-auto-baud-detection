@@ -20,6 +20,7 @@ import struct
 import subprocess
 import time
 
+from .iplink import actual_bitrate, check_rate
 from .model import Network
 
 CAN_FMT = "=IB3x8s"
@@ -36,6 +37,7 @@ class CanBus:
         self.iface = iface
         self.sock = None
         self.bitrate = 0
+        self.actual = 0       # rate the chip really runs (nearest it can make to self.bitrate)
         self.tx_ok = 0
         self.tx_dropped = 0   # TX queue full: the frame never reached the controller
         self.echoed = 0
@@ -59,6 +61,9 @@ class CanBus:
         def ip(*args):
             r = subprocess.run(["ip", "link", "set", self.iface, *args], capture_output=True, text=True)
             return r.stderr.strip() if r.returncode else None
+        bad = check_rate(rate)
+        if bad:
+            return bad, []
         # Let the frames already queued finish first: a frame on the wire when the interface
         # goes down reaches the other nodes but its echo is lost, so the truth would miss it.
         pending = self.drain()
@@ -70,8 +75,12 @@ class CanBus:
         if err:
             return err, pending
         self.bitrate = rate
+        self.actual = 0
         if rate:
             self.open()
+            out = subprocess.run(["ip", "-details", "-json", "link", "show", self.iface],
+                                 capture_output=True, text=True).stdout
+            self.actual = actual_bitrate(out) or rate
         return None, pending
 
     def drain(self, max_s=0.2):
@@ -175,7 +184,9 @@ def handle(cmd, net, bus, link, on_echo):
             err, pending = bus.set_bitrate(rate)
             for can_id, data in pending:
                 on_echo(can_id, data)
-            msg = err if err else (f"bus at {rate} bit/s" if rate else "bus off")
+            msg = err if err else (f"bus at {bus.actual} bit/s" if rate else "bus off")
+            if not err and rate and bus.actual != rate:
+                msg += f" (you asked {rate}: nearest the chip can make)"
             if last:
                 msg += f" (last frame before the change: {last[0]:03X} {last[1].hex().upper()}"
                 msg += f", {len(pending)} frame(s) drained before the change)"
@@ -233,7 +244,7 @@ def main():
         if t >= next_state:
             next_state = t + STATE_S
             state = net.snapshot()
-            state.update({"type": "state", "bitrate": bus.bitrate, "tx_ok": bus.tx_ok,
+            state.update({"type": "state", "bitrate": bus.bitrate, "bitrate_actual": bus.actual, "tx_ok": bus.tx_ok,
                           "tx_dropped": bus.tx_dropped, "echoed": bus.echoed})
             link.send(state)
 

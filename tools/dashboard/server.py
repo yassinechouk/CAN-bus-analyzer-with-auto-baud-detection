@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "pi"))
 from ecusim import messages as msgs  # noqa: E402  (shared message catalogue)
 from compare import Comparator  # noqa: E402
 from narrate import command_text, pi_log_text  # noqa: E402
-from stm_protocol import AnalyzerState, parse  # noqa: E402
+from stm_protocol import AnalyzerState, LineSplitter, parse  # noqa: E402
 
 SNAPSHOT_S = 0.2
 TRACE = os.environ.get("DASH_TRACE")  # file name: log every truth/analyzer line with its time (diagnosis)
@@ -162,15 +162,17 @@ class Hub:
 def serial_thread(hub, port, baud):
     while True:
         try:
-            with serial.Serial(port, baud, timeout=0.5) as s:
+            with serial.Serial(port, baud, timeout=0.05) as s:
+                if hasattr(s, "set_buffer_size"):  # Windows: the driver keeps only 4 kB by default
+                    s.set_buffer_size(rx_size=1 << 20)
                 s.reset_input_buffer()
-                s.readline()  # the first line may be cut
-                hub.synced = False
+                hub.synced = False  # the first line may be cut: not counted as bad
                 hub.serial_ok = True
+                lines = LineSplitter()
                 while True:
-                    raw = s.readline()
-                    if raw:
-                        hub.on_line(raw.decode("ascii", "replace").rstrip("\r\n"))
+                    # Everything waiting at once (at least 1 byte, or the timeout): see LineSplitter.
+                    for line in lines.feed(s.read(max(1, s.in_waiting))):
+                        hub.on_line(line)
         except (serial.SerialException, OSError):
             hub.serial_ok = False
             time.sleep(1.0)

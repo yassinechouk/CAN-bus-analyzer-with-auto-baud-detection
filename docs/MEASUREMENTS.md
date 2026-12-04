@@ -282,6 +282,34 @@ Firmware with the measuring phase (bench ACK build); the Pi simulator switched t
 - Host tests: 603 checks (bitrate_meter 34, bit_timing 139, host_link_format 24, autobaud 118, ringbuf 288), 0 failures.
 - Seen on the way, not caused by this change: with the babbling node at 1 Mbit/s the line rate exceeds what the ST-LINK USB bridge forwards (about 138 kB/s, C7) and the bridge drops bytes inside lines; the dashboard counts them as malformed lines (99). The firmware cannot see these losses.
 
+## C13: measured auto-baud in REAL_BUS mode, any rate (2026-12-04) - pass after two fixes
+
+Default build (`APP_BENCH_ACK 0`: always silent, never acknowledges). The Pi simulator was set from the dashboard (new "set the bus speed" field) to each rate below, 12 s each; raw lines from the dashboard trace. Nobody acknowledges the Pi, so it repeats one frame back to back (active error flags until it turns error-passive): the analyzer measures and confirms on that repeated frame. The Pi reports the rate its MCP2515 really runs (`ip -details`), shown on the dashboard next to the analyzer's measurement.
+
+| Set on the Pi | Pi really runs | `M` line (bit ns, rate) | Lock |
+|---|---|---|---|
+| 1 Mbit/s | 1 000 000 | `M 1000 1000000` | `L 1000000 3` |
+| 700 000 (out of the chip's reach) | 666 666 | `M 1500 666667` | `L 666666 4` |
+| 500 kbit/s | 500 000 | `M 2000 500000` | `L 500000 9` |
+| 300 kbit/s | 300 000 | `M 3333 300047` | `L 300751 9` (nearest rate the STM32 can make: +0.25 %) |
+| 250 kbit/s | 250 000 | `M 4000 250000` | `L 250000 14` |
+| 125 kbit/s | 125 000 | `M 7999 125012` (x2) | `L 125000 34` |
+| 100 kbit/s | 100 000 | `M 9999 100008` (x2) | `L 100000 39` |
+| 83 333 | 83 333 | `M 11999 83339` (x2) | `L 83333 48` |
+| 62 500 | 62 500 | `M 15999 62503` (x2) | `L 62500 63` |
+| 50 kbit/s | 50 000 | `M 19999 50002` (x2) | `L 50000 79` |
+| 47 619 | 47 619 | `M 20999 47621` (x2) | `L 47619 77` |
+| 33 333 | 33 333 | `M 29998 33335` (x2) | `L 33333 111` |
+| 20 kbit/s | 20 000 | `M 49998 20001` (x2) | `L 20000 199` |
+| 10 kbit/s | 10 000 | `M 99995 10001` (x2-3) | `L 10000 385` |
+
+- Every rate locked by measurement, each change announced by `U errors 0` (a silent analyzer sees no error frame from an error-passive node). Every measurement within 0.02 % of the Pi's real rate. "x2": the first confirmation saw a form error (the Pi's active error flags right after its restart, as in C12) and the second succeeded.
+- Last run: 278 952 frame lines and 197 health lines in 3 min, 0 malformed lines, no health line missing.
+- **Fix 1, firmware (found by this run).** First run: at 666k and 1M the PC received nothing for 12 s, then the late lines arrived when the bus changed. Read over SWD during a 1M flood: host link `busy = 0`, 4063 bytes queued, USART2 `CR1 = 0x0D` (TX interrupt off), `head`/`tail` frozen while `rx_total` grew 4300/s. Cause: `app_loop` emptied the ring buffer in an unbounded loop; with frames arriving faster than it formatted them it never left the loop, so `host_link_pump()` (the only restart of an idle UART), the health line and `autobaud_poll()` never ran. Fix: at most 16 frames per pass (`FRAMES_PER_PASS`). Test `tests/test_app.c` (a fake flood: one new frame per written line): first pump after 20 002 lines before the fix, after 16 lines with it; a mutation back to an unbounded loop fails 3 checks.
+- **Fix 2, dashboard reader.** Second run: the firmware now sent every line (`link_drop` 0) but the dashboard trace had lines with 64-byte holes (whole USB packets lost), which swallowed the `U`/`M`/`L` lines of one change. A raw read of COM10 in PowerShell during the same flood: 27 836 frame lines, 0 bad: the ST-LINK bridge carried 100 kB/s fine. Cause: pyserial `readline()` reads one byte per call and the Windows driver keeps 4 kB. Fix: read everything waiting at once (`LineSplitter`, 4 tests) with a 1 MB driver buffer. Under the same flood afterwards: 53 310 frame lines, 0 bad.
+- **Limit found (not fixed).** The Debug build (`-O0`) takes about 2 800 frames/s from the ring. A lone unacknowledged node at 1 Mbit/s produces about 7 250 frames/s, so `ring_drop` grows by about 4 400/s; at 666k about 2 000/s; at 500k and below, no loss. The losses are counted, and the dashboard now says "losing N frames/s" instead of "capturing every frame". A real network at that load is unusual; an optimised build is the next thing to measure.
+- Host tests: 609 checks in C (new: `test_app` 6), 62 Python tests (dashboard 40, Pi 22), 0 failures.
+
 ## Pending
 
 - Hardware CAN-FD analyzer (STM32G4) and a KiCad board (ARCHITECTURE.md roadmap step 8).

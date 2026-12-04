@@ -51,6 +51,27 @@ def parse(line):
     return None
 
 
+class LineSplitter:
+    """Turns bytes read in bulk from the serial port into text lines.
+
+    Why: reading one byte per call (pyserial readline) cannot keep up with a flooded bus
+    (about 100 kB/s); the driver buffer then overflows and whole USB packets are lost
+    (MEASUREMENTS.md C13). The reader takes everything waiting at once and splits it here.
+    """
+
+    MAX_LINE = 256  # far longer than any analyzer line: without an end of line it is noise
+
+    def __init__(self):
+        self.buf = b""
+
+    def feed(self, data):
+        self.buf += data
+        *lines, self.buf = self.buf.split(b"\n")
+        if len(self.buf) > self.MAX_LINE:
+            self.buf = b""
+        return [line.rstrip(b"\r").decode("ascii", "replace") for line in lines]
+
+
 def _rate_text(rate):
     return f"{round(rate / 1000, 1):g} kbit/s" if rate < 1000000 else f"{rate / 1000000:g} Mbit/s"
 
@@ -119,6 +140,7 @@ class AnalyzerState:
             self._event(t, text)
             self._clear_cells()
             self.state, self.locked_rate, self.current = "measuring", None, None
+            self.measure = None  # it measured the old speed
         elif k == "N":
             self.state, self.current = "no_traffic", None
             self._event(t, "Analyzer: no traffic on the bus")
